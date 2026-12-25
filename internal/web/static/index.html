@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KITO Harness · Solvio.AI Agent Operations Console</title>
+  <meta name="description" content="Read-only operational status console for Solvio.AI's KITO Go + Google ADK v1.11.0 Component Resolution Agent harness. Zero secrets, zero PII, real-time readiness and tool allowlist telemetry.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to operations ledger</a>
+
+  <header class="masthead" role="banner">
+    <div class="masthead-inner">
+      <div class="brand-row">
+        <div class="kito-badge" aria-hidden="true">
+          <svg class="kito-svg" viewBox="0 0 96 96" width="56" height="56" role="img" aria-label="KITO mascot">
+            <rect x="26" y="49" width="44" height="31" rx="14" fill="#B57644" stroke="#1E242B" stroke-width="3"/>
+            <path d="M31 53 L40 53 L43 79 L29 79 Z" fill="#1D6F63" stroke="#1E242B" stroke-width="2.5" stroke-linejoin="round"/>
+            <path d="M65 53 L56 53 L53 79 L67 79 Z" fill="#1D6F63" stroke="#1E242B" stroke-width="2.5" stroke-linejoin="round"/>
+            <ellipse cx="48" cy="36" rx="22" ry="19" fill="#B57644" stroke="#1E242B" stroke-width="3"/>
+            <ellipse cx="48" cy="41" rx="13" ry="9" fill="#F6E8D5" stroke="#1E242B" stroke-width="2.2"/>
+            <rect x="43" y="43" width="4.5" height="6" rx="1" fill="#FFFAF1" stroke="#1E242B" stroke-width="1.6"/>
+            <rect x="48.5" y="43" width="4.5" height="6" rx="1" fill="#FFFAF1" stroke="#1E242B" stroke-width="1.6"/>
+            <ellipse cx="48" cy="37" rx="4.5" ry="3" fill="#1E242B"/>
+            <circle cx="39" cy="32" r="2.7" fill="#1E242B"/>
+            <circle cx="57" cy="32" r="2.7" fill="#1E242B"/>
+            <path d="M24 27 C24 14 72 14 72 27 Z" fill="#F5B82E" stroke="#1E242B" stroke-width="3"/>
+            <rect x="21" y="25" width="54" height="5" rx="2.5" fill="#F5B82E" stroke="#1E242B" stroke-width="2.5"/>
+            <rect x="33" y="19" width="30" height="7" rx="3.5" fill="#475569" stroke="#1E242B" stroke-width="2"/>
+            <ellipse cx="40" cy="22.5" rx="4.5" ry="2.2" fill="#E8C38C" opacity="0.85"/>
+            <ellipse cx="56" cy="22.5" rx="4.5" ry="2.2" fill="#E8C38C" opacity="0.85"/>
+            <path d="M22 72 Q12 72 10 64 Q14 58 24 62 Z" fill="#675541" stroke="#1E242B" stroke-width="2.5"/>
+            <circle cx="36" cy="80" r="6" fill="#B57644" stroke="#1E242B" stroke-width="2.5"/>
+            <circle cx="60" cy="80" r="6" fill="#B57644" stroke="#1E242B" stroke-width="2.5"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <p class="eyebrow">Solvio.AI · Component Resolution Harness</p>
+          <h1 id="page-title">KITO Agent Operations Console</h1>
+          <p class="lead">Read-only telemetry ledger for the bounded Go + Google ADK v1.11.0 investigation service. Zero secrets, zero PII, zero unauthenticated dispatch.</p>
+        </div>
+      </div>
+
+      <div class="status-strip" aria-live="polite">
+        <div class="status-item">
+          <span class="status-label">Readiness</span>
+          <strong id="readiness-state" class="status-value status-pending">Checking…</strong>
+        </div>
+        <div class="status-item">
+          <span class="status-label">Execution Mode</span>
+          <strong id="execution-mode" class="status-value">—</strong>
+        </div>
+        <div class="status-item">
+          <span class="status-label">Model</span>
+          <strong id="model-id" class="status-value">—</strong>
+        </div>
+        <div class="status-item">
+          <span class="status-label">Last Sync</span>
+          <strong id="last-sync" class="status-value tabular">—</strong>
+        </div>
+        <button id="refresh-btn" class="btn-refresh" type="button">Refresh now</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <section id="missing-banner" class="alert-banner" role="alert" hidden>
+      <strong id="missing-title">Configuration incomplete</strong>
+      <p id="missing-detail">Required environment variables must be set before dispatching runs.</p>
+    </section>
+
+    <section class="section" aria-labelledby="counters-heading">
+      <div class="section-header">
+        <h2 id="counters-heading">Live Run Ledger</h2>
+        <p id="uptime-readout" class="muted tabular">Uptime: —</p>
+      </div>
+      <div class="ledger-grid" id="metrics-grid">
+        <div class="ledger-cell">
+          <span class="cell-label">Active Runs</span>
+          <strong id="metric-active" class="cell-num tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Completed</span>
+          <strong id="metric-completed" class="cell-num num-approve tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Needs Input</span>
+          <strong id="metric-needs-input" class="cell-num tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Manual Review</span>
+          <strong id="metric-manual-review" class="cell-num num-accent tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Failed</span>
+          <strong id="metric-failed" class="cell-num num-accent tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Replanning Events</span>
+          <strong id="metric-replans" class="cell-num tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Tool Invocations</span>
+          <strong id="metric-tool-calls" class="cell-num tabular">0</strong>
+        </div>
+        <div class="ledger-cell">
+          <span class="cell-label">Duplicates Skipped</span>
+          <strong id="metric-duplicates" class="cell-num tabular">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="section split-section" aria-label="Runtime configuration and guardrails">
+      <div class="panel">
+        <h2 id="guardrails-heading">Bounded Execution Guardrails</h2>
+        <dl class="kv-list" id="limits-list">
+          <div><dt>Max Model Turns</dt><dd id="limit-iterations" class="tabular">—</dd></div>
+          <div><dt>Max Tool Calls</dt><dd id="limit-tool-calls" class="tabular">—</dd></div>
+          <div><dt>Max Concurrency</dt><dd id="limit-concurrency" class="tabular">—</dd></div>
+          <div><dt>Hard Run Deadline</dt><dd id="limit-timeout" class="tabular">—</dd></div>
+          <div><dt>Core Watchdog Margin</dt><dd id="limit-watchdog" class="tabular">—</dd></div>
+          <div><dt>Heartbeat Interval</dt><dd id="limit-heartbeat" class="tabular">—</dd></div>
+          <div><dt>Core API Timeout</dt><dd id="limit-core-timeout" class="tabular">—</dd></div>
+          <div><dt>Shutdown Drain</dt><dd id="limit-shutdown" class="tabular">—</dd></div>
+        </dl>
+      </div>
+
+      <div class="panel">
+        <h2 id="wiring-heading">Service Wiring Check</h2>
+        <dl class="kv-list" id="wiring-list">
+          <div><dt>ADK Runtime</dt><dd id="wire-adk">—</dd></div>
+          <div><dt>Environment</dt><dd id="wire-env">—</dd></div>
+          <div><dt>Gemini API Key</dt><dd id="wire-gemini-key">—</dd></div>
+          <div><dt>Gemini Temperature</dt><dd id="wire-temp" class="tabular">—</dd></div>
+          <div><dt>Custom Base URL</dt><dd id="wire-custom-url">—</dd></div>
+          <div><dt>Core Backend URL</dt><dd id="wire-core-url">—</dd></div>
+          <div><dt>Agent → Core Secret</dt><dd id="wire-a2c-key">—</dd></div>
+          <div><dt>Core → Agent Secret</dt><dd id="wire-c2a-key">—</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="tools-heading">
+      <div class="section-header">
+        <div>
+          <h2 id="tools-heading">Allowlisted ADK Tools (9 Exact)</h2>
+          <p class="muted">Unlisted tool requests from the model are rejected by <code>BeforeToolCallback</code> and logged as <code>TOOL_CALL_FAILED</code>.</p>
+        </div>
+        <div class="filter-bar" role="group" aria-label="Filter tools by category">
+          <button type="button" class="filter-btn active" data-filter="all" id="filter-all">All (9)</button>
+          <button type="button" class="filter-btn" data-filter="read" id="filter-read">Read</button>
+          <button type="button" class="filter-btn" data-filter="action" id="filter-action">Action</button>
+          <button type="button" class="filter-btn" data-filter="callback" id="filter-callback">Callback</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="ledger-table" id="tools-table">
+          <thead>
+            <tr>
+              <th scope="col">Tool Name</th>
+              <th scope="col">Category</th>
+              <th scope="col">Core Backend Endpoint</th>
+              <th scope="col">Policy &amp; Guardrails</th>
+            </tr>
+          </thead>
+          <tbody id="tools-tbody">
+            <tr><td colspan="4" class="muted">Loading tool catalog…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="deploy-heading">
+      <div class="section-header">
+        <div>
+          <h2 id="deploy-heading">Dual-Target Deployment Matrix</h2>
+          <p class="muted">Honest runtime compatibility between always-on container async <code>202</code> and Vercel serverless Go.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="ledger-table" id="deploy-table">
+          <thead>
+            <tr>
+              <th scope="col">Target</th>
+              <th scope="col">Entrypoint</th>
+              <th scope="col">Async 202</th>
+              <th scope="col">Operational Notes</th>
+            </tr>
+          </thead>
+          <tbody id="deploy-tbody">
+            <tr><td colspan="4" class="muted">Loading deployment targets…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>Solvio.AI · KITO Harness (Stateless Go + ADK v1.11.0)</span>
+      <span id="poll-indicator" class="muted">Auto-polling every 5s (pauses when tab is hidden)</span>
+    </div>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

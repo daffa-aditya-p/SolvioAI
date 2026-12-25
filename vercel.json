@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "go",
+  "functions": {
+    "**": {
+      "maxDuration": 300
+    }
+  }
+}
