@@ -11,11 +11,12 @@ import (
 
 // Dependencies supplies the collaborators wired into NewHandler.
 type Dependencies struct {
-	Config      config.Config
-	Metrics     *agent.Metrics
-	Dispatch    DispatchFuncs
-	CheckReady  func() (bool, []string)
-	RunnerReady func() bool
+	Config         config.Config
+	Metrics        *agent.Metrics
+	Dispatch       DispatchFuncs
+	CheckReady     func() (bool, []string)
+	RunnerReady    func() bool
+	ProviderStatus func() []agent.ProviderStatusSnapshot
 }
 
 // NewHandler constructs the pure stdlib http.Handler shared across
@@ -39,7 +40,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 	mux.HandleFunc("GET /health/live", newHealthLiveHandler())
 	mux.HandleFunc("GET /health/ready", newHealthReadyHandler(deps.Config.AgentExecutionMode, deps.CheckReady, deps.RunnerReady))
-	mux.HandleFunc("GET /api/meta", newMetaHandler(deps.Config, deps.Metrics, deps.CheckReady))
+	mux.HandleFunc("GET /api/meta", newMetaHandler(deps.Config, deps.Metrics, deps.CheckReady, deps.ProviderStatus))
 	webHandler := web.Handler()
 	mux.Handle("GET /{$}", webHandler)
 	mux.Handle("GET /index.html", webHandler)

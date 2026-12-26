@@ -40,6 +40,14 @@ const (
 	defaultAgentShutdownTimeoutSeconds = 10
 	defaultAgentExecutionMode          = ExecutionModeAsync
 
+	defaultGeminiModel2             = "gemini-3.5-flash-lite"
+	defaultGroqModel                = "qwen/qwen3.8-27b"
+	defaultGroqBaseURL              = "https://api.groq.com/openai/v1/chat/completions"
+	defaultNvidiaModel              = "nvidia/nemotron-3.5-lightning-30b-a3b"
+	defaultNvidiaBaseURL            = "https://integrate.api.nvidia.com/v1/chat/completions"
+	defaultLLMProviderTimeoutSecond = 25
+	defaultLLMCooldownSecond        = 30
+
 	maxDurationSeconds = math.MaxInt64 / int64(time.Second)
 )
 
@@ -52,8 +60,21 @@ type Config struct {
 
 	GeminiAPIKey      string
 	GeminiModel       string
+	GeminiAPIKey2     string
+	GeminiModel2      string
 	GeminiTemperature float64
 	GeminiBaseURL     string
+
+	GroqAPIKey  string
+	GroqModel   string
+	GroqBaseURL string
+
+	NvidiaAPIKey  string
+	NvidiaModel   string
+	NvidiaBaseURL string
+
+	LLMProviderTimeout time.Duration
+	LLMCooldown        time.Duration
 
 	ADKAppName  string
 	AgentUserID string
@@ -97,6 +118,12 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 
 	cfg.GeminiAPIKey = lookupString(lookup, "GEMINI_API_KEY", "")
 	cfg.GeminiModel = lookupString(lookup, "GEMINI_MODEL", "")
+	cfg.GeminiAPIKey2 = lookupString(lookup, "GEMINI_API_KEY_2", "")
+	cfg.GeminiModel2 = lookupString(lookup, "GEMINI_MODEL_2", "")
+	cfg.GroqAPIKey = lookupString(lookup, "GROQ_API_KEY", "")
+	cfg.GroqModel = lookupString(lookup, "GROQ_MODEL", defaultGroqModel)
+	cfg.NvidiaAPIKey = lookupString(lookup, "NVIDIA_API_KEY", "")
+	cfg.NvidiaModel = lookupString(lookup, "NVIDIA_MODEL", defaultNvidiaModel)
 	cfg.AgentToCoreSecret = lookupString(lookup, "AGENT_TO_CORE_SHARED_SECRET", "")
 	cfg.CoreToAgentSecret = lookupString(lookup, "CORE_TO_AGENT_SHARED_SECRET", "")
 
@@ -128,6 +155,27 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		if err != nil {
 			return Config{}, err
 		}
+	}
+
+	rawGroqBaseURL := lookupString(lookup, "GROQ_BASE_URL", defaultGroqBaseURL)
+	cfg.GroqBaseURL, err = validateHTTPBaseURL("GROQ_BASE_URL", rawGroqBaseURL)
+	if err != nil {
+		return Config{}, err
+	}
+
+	rawNvidiaBaseURL := lookupString(lookup, "NVIDIA_BASE_URL", defaultNvidiaBaseURL)
+	cfg.NvidiaBaseURL, err = validateHTTPBaseURL("NVIDIA_BASE_URL", rawNvidiaBaseURL)
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.LLMProviderTimeout, err = lookupPositiveSeconds(lookup, "LLM_PROVIDER_TIMEOUT_SECONDS", defaultLLMProviderTimeoutSecond)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.LLMCooldown, err = lookupPositiveSeconds(lookup, "LLM_COOLDOWN_SECONDS", defaultLLMCooldownSecond)
+	if err != nil {
+		return Config{}, err
 	}
 
 	cfg.CoreAPITimeout, err = lookupPositiveSeconds(lookup, "CORE_API_TIMEOUT_SECONDS", defaultCoreAPITimeoutSeconds)
@@ -202,15 +250,73 @@ func (c Config) Addr() string {
 	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }
 
+// EffectiveGeminiModel2 returns the model ID used for the secondary Gemini key.
+// It prefers GEMINI_MODEL_2, falls back to GEMINI_MODEL, and finally gemini-3.5-flash-lite.
+func (c Config) EffectiveGeminiModel2() string {
+	if !isPlaceholderOrEmpty(c.GeminiModel2) {
+		return strings.TrimSpace(c.GeminiModel2)
+	}
+	if !isPlaceholderOrEmpty(c.GeminiModel) {
+		return strings.TrimSpace(c.GeminiModel)
+	}
+	return defaultGeminiModel2
+}
+
+// HasGemini1 reports whether primary Gemini API key #1 and model ID are configured.
+func (c Config) HasGemini1() bool {
+	return !isPlaceholderOrEmpty(c.GeminiAPIKey) && !isPlaceholderOrEmpty(c.GeminiModel)
+}
+
+// HasGemini2 reports whether secondary Gemini API key #2 is configured.
+func (c Config) HasGemini2() bool {
+	return !isPlaceholderOrEmpty(c.GeminiAPIKey2)
+}
+
+// HasGroq reports whether Groq API key and model ID are configured.
+func (c Config) HasGroq() bool {
+	return !isPlaceholderOrEmpty(c.GroqAPIKey) && !isPlaceholderOrEmpty(c.GroqModel)
+}
+
+// HasNvidia reports whether emergency NVIDIA NIM API key and model ID are configured.
+func (c Config) HasNvidia() bool {
+	return !isPlaceholderOrEmpty(c.NvidiaAPIKey) && !isPlaceholderOrEmpty(c.NvidiaModel)
+}
+
+// HasAnyProvider reports whether at least one LLM provider is configured.
+func (c Config) HasAnyProvider() bool {
+	return c.HasGemini1() || c.HasGroq() || c.HasGemini2() || c.HasNvidia()
+}
+
+// HasExtraProviders reports whether any fallback/rotation provider beyond Gemini key #1 is configured.
+func (c Config) HasExtraProviders() bool {
+	return c.HasGroq() || c.HasGemini2() || c.HasNvidia()
+}
+
+// ConfiguredSecrets returns all non-empty secret values for redaction.
+func (c Config) ConfiguredSecrets() []string {
+	return []string{
+		c.AgentToCoreSecret,
+		c.CoreToAgentSecret,
+		c.GeminiAPIKey,
+		c.GeminiAPIKey2,
+		c.GroqAPIKey,
+		c.NvidiaAPIKey,
+	}
+}
+
 // Missing returns the deterministic list of required readiness environment
 // variables that are empty or still set to documentation placeholders.
+// When at least one provider (Gemini 1, Groq, Gemini 2, or NVIDIA NIM) is ready,
+// missing LLM vars are omitted so fallback-only deployments can run.
 func (c Config) Missing() []string {
 	var missing []string
-	if isPlaceholderOrEmpty(c.GeminiAPIKey) {
-		missing = append(missing, "GEMINI_API_KEY")
-	}
-	if isPlaceholderOrEmpty(c.GeminiModel) {
-		missing = append(missing, "GEMINI_MODEL")
+	if !c.HasAnyProvider() {
+		if isPlaceholderOrEmpty(c.GeminiAPIKey) {
+			missing = append(missing, "GEMINI_API_KEY")
+		}
+		if isPlaceholderOrEmpty(c.GeminiModel) {
+			missing = append(missing, "GEMINI_MODEL")
+		}
 	}
 	if isPlaceholderOrEmpty(c.AgentToCoreSecret) {
 		missing = append(missing, "AGENT_TO_CORE_SHARED_SECRET")
@@ -224,8 +330,8 @@ func (c Config) Missing() []string {
 	return missing
 }
 
-// IsReady reports whether all required secrets, model ID, and Core API URL
-// are configured with non-placeholder values.
+// IsReady reports whether at least one LLM provider, both shared secrets, and
+// Core API URL are configured with non-placeholder values.
 func (c Config) IsReady() (bool, []string) {
 	missing := c.Missing()
 	return len(missing) == 0, missing
@@ -234,14 +340,24 @@ func (c Config) IsReady() (bool, []string) {
 // String implements fmt.Stringer with secret values redacted.
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"Config{AppEnv:%s Host:%s Port:%d GeminiAPIKey:%s GeminiModel:%s GeminiTemperature:%g GeminiBaseURL:%s ADKAppName:%s AgentUserID:%s CoreBackendBaseURL:%s AgentToCoreSecret:%s CoreToAgentSecret:%s CoreAPITimeout:%s CoreAPIConnectTimeout:%s CoreAPIResponseHeaderTimeout:%s AgentMaxIterations:%d AgentMaxToolCalls:%d AgentRunTimeout:%s AgentMaxConcurrency:%d AgentShutdownTimeout:%s AgentExecutionMode:%s}",
+		"Config{AppEnv:%s Host:%s Port:%d GeminiAPIKey:%s GeminiModel:%s GeminiAPIKey2:%s GeminiModel2:%s GeminiTemperature:%g GeminiBaseURL:%s GroqAPIKey:%s GroqModel:%s GroqBaseURL:%s NvidiaAPIKey:%s NvidiaModel:%s NvidiaBaseURL:%s LLMProviderTimeout:%s LLMCooldown:%s ADKAppName:%s AgentUserID:%s CoreBackendBaseURL:%s AgentToCoreSecret:%s CoreToAgentSecret:%s CoreAPITimeout:%s CoreAPIConnectTimeout:%s CoreAPIResponseHeaderTimeout:%s AgentMaxIterations:%d AgentMaxToolCalls:%d AgentRunTimeout:%s AgentMaxConcurrency:%d AgentShutdownTimeout:%s AgentExecutionMode:%s}",
 		c.AppEnv,
 		c.Host,
 		c.Port,
 		secretStatus(c.GeminiAPIKey),
 		modelStatus(c.GeminiModel),
+		secretStatus(c.GeminiAPIKey2),
+		modelStatus(c.GeminiModel2),
 		c.GeminiTemperature,
 		c.GeminiBaseURL,
+		secretStatus(c.GroqAPIKey),
+		modelStatus(c.GroqModel),
+		c.GroqBaseURL,
+		secretStatus(c.NvidiaAPIKey),
+		modelStatus(c.NvidiaModel),
+		c.NvidiaBaseURL,
+		c.LLMProviderTimeout,
+		c.LLMCooldown,
 		c.ADKAppName,
 		c.AgentUserID,
 		c.CoreBackendBaseURL,
@@ -267,8 +383,18 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("port", c.Port),
 		slog.String("geminiApiKey", secretStatus(c.GeminiAPIKey)),
 		slog.String("geminiModel", modelStatus(c.GeminiModel)),
+		slog.String("geminiApiKey2", secretStatus(c.GeminiAPIKey2)),
+		slog.String("geminiModel2", modelStatus(c.GeminiModel2)),
 		slog.Float64("geminiTemperature", c.GeminiTemperature),
 		slog.String("geminiBaseUrl", c.GeminiBaseURL),
+		slog.String("groqApiKey", secretStatus(c.GroqAPIKey)),
+		slog.String("groqModel", modelStatus(c.GroqModel)),
+		slog.String("groqBaseUrl", c.GroqBaseURL),
+		slog.String("nvidiaApiKey", secretStatus(c.NvidiaAPIKey)),
+		slog.String("nvidiaModel", modelStatus(c.NvidiaModel)),
+		slog.String("nvidiaBaseUrl", c.NvidiaBaseURL),
+		slog.Duration("llmProviderTimeout", c.LLMProviderTimeout),
+		slog.Duration("llmCooldown", c.LLMCooldown),
 		slog.String("adkAppName", c.ADKAppName),
 		slog.String("agentUserId", c.AgentUserID),
 		slog.String("coreBackendBaseUrl", c.CoreBackendBaseURL),

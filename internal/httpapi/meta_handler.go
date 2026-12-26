@@ -10,19 +10,20 @@ import (
 )
 
 type metaResponse struct {
-	Service       string                 `json:"service"`
-	AgentName     string                 `json:"agentName"`
-	ADKVersion    string                 `json:"adkVersion"`
-	Ready         bool                   `json:"ready"`
-	Missing       []string               `json:"missing"`
-	ExecutionMode config.ExecutionMode   `json:"executionMode"`
-	AppEnv        string                 `json:"appEnv"`
-	Limits        metaLimits             `json:"limits"`
-	Model         metaModel              `json:"model"`
-	CoreBackend   metaCoreBackend        `json:"coreBackend"`
-	Metrics       agent.MetricsSnapshot  `json:"metrics"`
-	Tools         []tools.ToolMeta       `json:"tools"`
-	Deployment    []metaDeploymentTarget `json:"deploymentTargets"`
+	Service       string                         `json:"service"`
+	AgentName     string                         `json:"agentName"`
+	ADKVersion    string                         `json:"adkVersion"`
+	Ready         bool                           `json:"ready"`
+	Missing       []string                       `json:"missing"`
+	ExecutionMode config.ExecutionMode           `json:"executionMode"`
+	AppEnv        string                         `json:"appEnv"`
+	Limits        metaLimits                     `json:"limits"`
+	Model         metaModel                      `json:"model"`
+	Providers     []agent.ProviderStatusSnapshot `json:"providers"`
+	CoreBackend   metaCoreBackend                `json:"coreBackend"`
+	Metrics       agent.MetricsSnapshot          `json:"metrics"`
+	Tools         []tools.ToolMeta               `json:"tools"`
+	Deployment    []metaDeploymentTarget         `json:"deploymentTargets"`
 }
 
 type metaLimits struct {
@@ -59,7 +60,12 @@ type metaDeploymentTarget struct {
 	Note       string `json:"note"`
 }
 
-func newMetaHandler(cfg config.Config, metrics *agent.Metrics, checkReady func() (bool, []string)) http.HandlerFunc {
+func newMetaHandler(
+	cfg config.Config,
+	metrics *agent.Metrics,
+	checkReady func() (bool, []string),
+	providerStatus func() []agent.ProviderStatusSnapshot,
+) http.HandlerFunc {
 	catalog := tools.ToolCatalog()
 	targets := []metaDeploymentTarget{
 		{
@@ -89,7 +95,31 @@ func newMetaHandler(cfg config.Config, metrics *agent.Metrics, checkReady func()
 		modelLabel := cfg.GeminiModel
 		modelConfigured := !isPlaceholder(modelLabel)
 		if !modelConfigured {
-			modelLabel = "unconfigured"
+			switch {
+			case cfg.HasGroq():
+				modelLabel = cfg.GroqModel
+				modelConfigured = true
+			case cfg.HasGemini2():
+				modelLabel = cfg.EffectiveGeminiModel2()
+				modelConfigured = true
+			case cfg.HasNvidia():
+				modelLabel = cfg.NvidiaModel
+				modelConfigured = true
+			default:
+				modelLabel = "unconfigured"
+			}
+		}
+
+		providerLabel := "Google Gemini (via ADK model/gemini)"
+		if cfg.HasExtraProviders() {
+			providerLabel = "MultiLLM rotation (Gemini 1 / Groq / Gemini 2) + emergency NVIDIA NIM"
+		}
+
+		var providers []agent.ProviderStatusSnapshot
+		if providerStatus != nil {
+			providers = providerStatus()
+		} else {
+			providers = agent.BuildProviderSnapshots(cfg, nil)
 		}
 
 		var snap agent.MetricsSnapshot
@@ -116,13 +146,14 @@ func newMetaHandler(cfg config.Config, metrics *agent.Metrics, checkReady func()
 				HeartbeatIntervalSecond: 60,
 			},
 			Model: metaModel{
-				Provider:       "Google Gemini (via ADK model/gemini)",
+				Provider:       providerLabel,
 				ModelID:        modelLabel,
 				Configured:     modelConfigured,
-				APIKeyPresent:  !isPlaceholder(cfg.GeminiAPIKey),
+				APIKeyPresent:  cfg.HasAnyProvider(),
 				Temperature:    cfg.GeminiTemperature,
 				CustomEndpoint: cfg.GeminiBaseURL != "",
 			},
+			Providers: providers,
 			CoreBackend: metaCoreBackend{
 				Configured:      cfg.CoreBackendBaseURL != "",
 				AgentKeyPresent: !isPlaceholder(cfg.AgentToCoreSecret),

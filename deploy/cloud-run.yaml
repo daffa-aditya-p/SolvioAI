@@ -35,7 +35,17 @@ spec:
             - name: AGENT_EXECUTION_MODE
               value: async
             - name: GEMINI_MODEL
-              value: gemini-2.5-flash
+              value: gemini-3.5-flash-lite
+            - name: GEMINI_MODEL_2
+              value: gemini-3.5-flash-lite
+            - name: GROQ_MODEL
+              value: qwen/qwen3.8-27b
+            - name: NVIDIA_MODEL
+              value: nvidia/nemotron-3.5-lightning-30b-a3b
+            - name: LLM_PROVIDER_TIMEOUT_SECONDS
+              value: "25"
+            - name: LLM_COOLDOWN_SECONDS
+              value: "30"
             - name: GEMINI_TEMPERATURE
               value: "0.2"
             - name: ADK_APP_NAME
@@ -58,6 +68,21 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: gemini-api-key
+                  key: latest
+            - name: GEMINI_API_KEY_2
+              valueFrom:
+                secretKeyRef:
+                  name: gemini-api-key-2
+                  key: latest
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: groq-api-key
+                  key: latest
+            - name: NVIDIA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nvidia-api-key
                   key: latest
             - name: AGENT_TO_CORE_SHARED_SECRET
               valueFrom:

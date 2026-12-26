@@ -88,7 +88,7 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 	}
 
 	metrics := agent.NewMetrics()
-	redactor := coreapi.NewRedactor(cfg.AgentToCoreSecret, cfg.CoreToAgentSecret, cfg.GeminiAPIKey)
+	redactor := coreapi.NewRedactor(cfg.ConfiguredSecrets()...)
 
 	app := &Application{
 		Config:  cfg,
@@ -111,6 +111,7 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 	}
 
 	var dispatchFuncs httpapi.DispatchFuncs
+	var providerStatus func() []agent.ProviderStatusSnapshot
 
 	if ready, missing := cfg.IsReady(); ready {
 		stateRegistry := agent.NewStateRegistry()
@@ -135,9 +136,12 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 			cfg.AgentMaxToolCalls,
 		)
 
-		sharedRunner, _, err := agent.NewRunner(rootCtx, cfg, o.modelFactory, toolRegistry, guard)
+		sharedRunner, activeLLM, err := agent.NewRunner(rootCtx, cfg, o.modelFactory, toolRegistry, guard)
 		if err != nil {
 			return nil, fmt.Errorf("failed to bootstrap ADK runner: %w", err)
+		}
+		providerStatus = func() []agent.ProviderStatusSnapshot {
+			return agent.BuildProviderSnapshots(cfg, activeLLM)
 		}
 
 		orchOpts := []agent.OrchestratorOption{
@@ -162,6 +166,9 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 			},
 		}
 	} else {
+		providerStatus = func() []agent.ProviderStatusSnapshot {
+			return agent.BuildProviderSnapshots(cfg, nil)
+		}
 		o.logger.Warn("starting in unready mode; missing required configuration",
 			"missing", missing,
 			"executionMode", string(cfg.AgentExecutionMode),
@@ -169,11 +176,12 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 	}
 
 	app.Handler = httpapi.NewHandler(httpapi.Dependencies{
-		Config:      cfg,
-		Metrics:     metrics,
-		Dispatch:    dispatchFuncs,
-		CheckReady:  checkReady,
-		RunnerReady: app.runnerReady.Load,
+		Config:         cfg,
+		Metrics:        metrics,
+		Dispatch:       dispatchFuncs,
+		CheckReady:     checkReady,
+		RunnerReady:    app.runnerReady.Load,
+		ProviderStatus: providerStatus,
 	})
 	return app, nil
 }

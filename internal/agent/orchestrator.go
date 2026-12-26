@@ -126,7 +126,7 @@ func NewOrchestrator(
 		sem:               semaphore.NewWeighted(int64(concurrency)),
 		rootCtx:           rootCtx,
 		logger:            slog.Default(),
-		redactor:          coreapi.NewRedactor(cfg.AgentToCoreSecret, cfg.CoreToAgentSecret, cfg.GeminiAPIKey),
+		redactor:          coreapi.NewRedactor(cfg.ConfiguredSecrets()...),
 		heartbeatInterval: defaultHeartbeatInterval,
 	}
 	for _, opt := range opts {
@@ -203,6 +203,7 @@ func (o *Orchestrator) Execute(baseCtx context.Context, runID, caseID string) sc
 	runCtx, cancel := context.WithTimeout(baseCtx, o.cfg.AgentRunTimeout)
 	defer cancel()
 	runCtx = coreapi.WithRequestID(runCtx, uuid.NewString())
+	runCtx = WithRunLLMState(runCtx)
 
 	o.metrics.IncActiveRun()
 	defer o.metrics.DecActiveRun()
