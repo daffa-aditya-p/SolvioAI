@@ -2,12 +2,25 @@
 .env
 .env.*
 !.env.example
+**/.env
+**/.env.*
+!**/.env.example
 
-# Compiled binaries & build artifacts
+# Node / frontend / backend build artifacts
+**/node_modules/
+**/dist/
+**/build/
+*.tsbuildinfo
+
+# Go binaries & test outputs
 bin/
-dist/
+**/bin/
 coverage.out
 *.test
+
+# Local storage & generated runtime artifacts
+storage/
+**/storage/
 
 # Internal agent/orchestration scratch metadata
 .agents/
