@@ -58,8 +58,8 @@ export type ResolutionActionStatus =
   | 'FAILED'
   | 'CANCELLED';
 
-export type ReplacementRequestStatus = 'REQUESTED' | 'DELIVERED';
-export type ServiceBookingStatus = 'BOOKED' | 'COMPLETED';
+export type ReplacementRequestStatus = 'REQUESTED' | 'FULFILLING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+export type ServiceBookingStatus = 'BOOKED' | 'COMPLETED' | 'CANCELLED';
 
 export type TimelineCategory =
   | 'CASE_EVENT'
@@ -130,25 +130,25 @@ export interface EvidenceItem {
   fileName: string;
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
   sizeBytes: number;
-  note: string | null;
-  uploadedByEmail: string;
+  note?: string | null;
+  uploadedByEmail?: string | null;
   uploadedAt: string;
 }
 
 export interface EnrichedShipAction {
   componentId: string;
-  componentCode: string;
+  componentCode?: string;
   componentName: string;
   quantity: number;
   warehouseId: string;
   warehouseName: string;
-  warehouseCity: string;
-  availableStock: number;
+  warehouseCity?: string;
+  availableStock?: number;
 }
 
 export interface EnrichedTechnicianAction {
   slotId: string;
-  technicianName: string;
+  technicianName?: string;
   serviceArea: string;
   scheduledDate: string;
   timeWindow: string;
@@ -166,18 +166,18 @@ export interface ResolutionProposal {
   rationale: string;
   supportingFacts: string[];
   action: EnrichedShipAction | EnrichedTechnicianAction;
-  customerMessageDraft: string;
-  rejectionReason: string | null;
-  reviewedByEmail: string | null;
-  reviewedAt: string | null;
+  customerMessageDraft: string | null;
+  rejectionReason?: string | null;
+  reviewedByEmail?: string | null;
+  reviewedAt?: string | null;
   createdAt: string;
   staleReason?: string | null;
 }
 
 export interface ReplacementRequestDetail {
   id: string;
-  referenceCode: string;
-  componentCode: string;
+  referenceCode?: string;
+  componentCode?: string;
   componentName: string;
   quantity: number;
   warehouseName: string;
@@ -188,9 +188,9 @@ export interface ReplacementRequestDetail {
 
 export interface ServiceBookingDetail {
   id: string;
-  bookingReference: string;
-  technicianName: string;
-  serviceArea: string;
+  bookingReference?: string;
+  technicianName?: string;
+  serviceArea?: string;
   scheduledDate: string;
   timeWindow: string;
   status: ServiceBookingStatus;
@@ -208,7 +208,7 @@ export interface ResolutionAction {
   serviceBooking: ServiceBookingDetail | null;
   createdAt: string;
   completedAt: string | null;
-  completedByEmail: string | null;
+  completedByEmail?: string | null;
 }
 
 export interface AgentRun {
@@ -232,7 +232,7 @@ export interface TimelineEvent {
   detail: string | null;
   actorLabel: string;
   occurredAt: string;
-  metadata?: Record<string, string | number | boolean | null>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface CaseListItem {
@@ -253,19 +253,32 @@ export interface CaseListItem {
   updatedAt: string;
 }
 
-export interface CaseDetail {
+export type WorkspaceBomComponent = Omit<BomComponent, 'category' | 'warehouseStockTotal' | 'unitWeightKg'> &
+  Partial<Pick<BomComponent, 'category' | 'warehouseStockTotal' | 'unitWeightKg'>>;
+
+export type WorkspaceOrderItem = Omit<OrderItem, 'sku' | 'productName' | 'variant' | 'bomComponents'> &
+  Partial<Pick<OrderItem, 'sku' | 'productName' | 'variant'>> & {
+    bomComponents: WorkspaceBomComponent[];
+  };
+
+export type WorkspaceOrderDetail = Omit<OrderDetail, 'contactName' | 'contactEmail' | 'shippingAddress' | 'city' | 'serviceArea' | 'items'> &
+  Partial<Pick<OrderDetail, 'contactName' | 'contactEmail' | 'shippingAddress' | 'city' | 'serviceArea'>> & {
+    items: WorkspaceOrderItem[];
+  };
+
+export interface WorkspaceCaseDetail {
   id: string;
   caseNumber: string;
   caseType: CaseType;
   status: CaseStatus;
-  order: OrderDetail;
+  order: WorkspaceOrderDetail;
   orderItemId: string;
   affectedProduct: {
     sku: string;
     productName: string;
-    variant: string;
+    variant?: string;
   };
-  component: BomComponent | null;
+  component: WorkspaceBomComponent | null;
   affectedQuantity: number;
   description: string;
   requestedEvidenceType: EvidenceType | null;
@@ -276,9 +289,21 @@ export interface CaseDetail {
   proposal: ResolutionProposal | null;
   resolutionAction: ResolutionAction | null;
   timeline: TimelineEvent[];
-  createdByEmail: string;
+  createdByEmail?: string | null;
   createdAt: string;
   updatedAt: string;
+  closedAt?: string | null;
+}
+
+export interface CaseDetail extends WorkspaceCaseDetail {
+  order: OrderDetail;
+  affectedProduct: {
+    sku: string;
+    productName: string;
+    variant: string;
+  };
+  component: BomComponent | null;
+  createdByEmail: string;
   closedAt: string | null;
 }
 

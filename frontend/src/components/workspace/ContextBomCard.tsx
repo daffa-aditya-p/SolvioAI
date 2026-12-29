@@ -1,7 +1,7 @@
-import type { CaseDetail } from '../../types/domain';
+import type { WorkspaceCaseDetail } from '../../types/domain';
 import { formatShortDate } from '../../utils/format';
 
-export function ContextBomCard({ caseDetail }: { caseDetail: CaseDetail }) {
+export function ContextBomCard({ caseDetail }: { caseDetail: WorkspaceCaseDetail }) {
   const orderItem =
     caseDetail.order.items.find((it) => it.id === caseDetail.orderItemId) ??
     caseDetail.order.items[0];
@@ -23,17 +23,23 @@ export function ContextBomCard({ caseDetail }: { caseDetail: CaseDetail }) {
 
       <div className="mt-3.5 grid grid-cols-1 gap-3 text-xs">
         <div className="rounded-xl border border-border bg-surface p-3.5">
-          <div className="font-semibold text-ink-muted">Business customer &amp; service area</div>
+          <div className="font-semibold text-ink-muted">Business customer{caseDetail.order.serviceArea ? ' & service area' : ''}</div>
           <div className="mt-1 text-sm font-bold text-ink">
             {caseDetail.order.customerCompany}
           </div>
-          <div className="mt-0.5 text-ink-muted">
-            PIC: {caseDetail.order.contactName} ({caseDetail.order.contactEmail})
-          </div>
-          <div className="mt-1 text-ink">{caseDetail.order.shippingAddress}</div>
-          <div className="mt-1.5 inline-block rounded border border-border bg-surface px-2 py-0.5 font-semibold tabular-nums text-ink">
-            Area: {caseDetail.order.serviceArea}
-          </div>
+          {(caseDetail.order.contactName || caseDetail.order.contactEmail) && (
+            <div className="mt-0.5 text-ink-muted">
+              PIC: {caseDetail.order.contactName ?? 'Customer'}{caseDetail.order.contactEmail ? ` (${caseDetail.order.contactEmail})` : ''}
+            </div>
+          )}
+          {caseDetail.order.shippingAddress && (
+            <div className="mt-1 text-ink">{caseDetail.order.shippingAddress}</div>
+          )}
+          {caseDetail.order.serviceArea && (
+            <div className="mt-1.5 inline-block rounded border border-border bg-surface px-2 py-0.5 font-semibold tabular-nums text-ink">
+              Area: {caseDetail.order.serviceArea}
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-border bg-surface p-3.5">
@@ -42,7 +48,7 @@ export function ContextBomCard({ caseDetail }: { caseDetail: CaseDetail }) {
             {caseDetail.affectedProduct.productName}
           </div>
           <div className="text-ink-muted tabular-nums">
-            SKU: {caseDetail.affectedProduct.sku} ({caseDetail.affectedProduct.variant})
+            SKU: {caseDetail.affectedProduct.sku}{caseDetail.affectedProduct.variant ? ` (${caseDetail.affectedProduct.variant})` : ''}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="rounded border border-border bg-surface px-2 py-0.5 font-semibold tabular-nums text-ink">
@@ -65,7 +71,7 @@ export function ContextBomCard({ caseDetail }: { caseDetail: CaseDetail }) {
       {orderItem && (
         <div className="mt-4">
           <h3 className="text-xs font-bold text-ink-muted">
-            Compatible parts ({orderItem.sku})
+            Compatible parts {orderItem.sku ? `(${orderItem.sku})` : ''}
           </h3>
           <div className="mt-2 overflow-x-auto rounded-xl border border-border">
             <table className="w-full text-left text-xs">
@@ -104,7 +110,7 @@ export function ContextBomCard({ caseDetail }: { caseDetail: CaseDetail }) {
                         {bom.quantityPerUnit}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums text-ink">
-                        {bom.warehouseStockTotal}
+                        {bom.warehouseStockTotal ?? 'Checked by KITO'}
                       </td>
                     </tr>
                   );

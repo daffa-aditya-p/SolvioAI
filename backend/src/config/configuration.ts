@@ -37,6 +37,7 @@ function validatePositiveIntegerEnv(
 function validateProductionEnvironment(): void {
   validatePositiveIntegerEnv('PORT', 65535);
   validatePositiveIntegerEnv('AGENT_RUN_STALE_SECONDS');
+  validatePositiveIntegerEnv('AGENT_DISPATCH_TIMEOUT_MS');
   validatePositiveIntegerEnv('MAX_EVIDENCE_SIZE_BYTES');
   validatePositiveIntegerEnv('LOGIN_RATE_LIMIT_TTL_SECONDS');
   validatePositiveIntegerEnv('LOGIN_RATE_LIMIT_MAX_ATTEMPTS');
@@ -99,16 +100,49 @@ function validateProductionEnvironment(): void {
   }
 }
 
+export function resolveStorageDriver(
+  env: NodeJS.ProcessEnv = process.env,
+): 'local' | 'vercel-blob' {
+  const configured = (env.EVIDENCE_STORAGE_DRIVER || '').trim().toLowerCase();
+  if (configured === 'vercel-blob') {
+    return 'vercel-blob';
+  }
+  const hasVercelBlobCreds = Boolean(
+    env.BLOB_READ_WRITE_TOKEN?.trim() ||
+      (env.VERCEL === '1' && env.BLOB_STORE_ID?.trim()),
+  );
+  if (configured === 'local') {
+    if (env.VERCEL === '1' && hasVercelBlobCreds) {
+      return 'vercel-blob';
+    }
+    return 'local';
+  }
+  return hasVercelBlobCreds ? 'vercel-blob' : 'local';
+}
+
 export default () => {
   const nodeEnv = process.env.NODE_ENV || 'development';
   if (nodeEnv.toLowerCase() === 'production') {
     validateProductionEnvironment();
   }
 
+  const isVercel = process.env.VERCEL === '1';
+  const holdStreamRaw = (process.env.AGENT_DISPATCH_HOLD_STREAM || '')
+    .trim()
+    .toLowerCase();
+  const holdStream =
+    holdStreamRaw === 'true'
+      ? true
+      : holdStreamRaw === 'false'
+        ? false
+        : isVercel;
+
   return {
     nodeEnv,
+    isVercel,
     port: parseInt(process.env.PORT || '3000', 10),
     databaseUrl: process.env.DATABASE_URL,
+    cronSecret: (process.env.CRON_SECRET || '').trim(),
     jwt: {
       secret:
         process.env.JWT_ACCESS_SECRET ||
@@ -123,9 +157,14 @@ export default () => {
       agentToCoreSecret: process.env.AGENT_TO_CORE_SHARED_SECRET || '',
       baseUrl: process.env.AGENT_SERVICE_BASE_URL || 'http://localhost:8000',
       staleSeconds: parseInt(process.env.AGENT_RUN_STALE_SECONDS || '240', 10),
+      dispatchTimeoutMs: parseInt(
+        process.env.AGENT_DISPATCH_TIMEOUT_MS || (isVercel ? '10000' : '5000'),
+        10,
+      ),
+      holdStream,
     },
     storage: {
-      driver: process.env.EVIDENCE_STORAGE_DRIVER || 'local',
+      driver: resolveStorageDriver(),
       path: process.env.EVIDENCE_STORAGE_PATH || './storage/evidence',
       maxBytes: parseInt(process.env.MAX_EVIDENCE_SIZE_BYTES || '10485760', 10),
     },

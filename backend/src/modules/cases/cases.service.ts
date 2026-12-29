@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ActorType, CaseStatus, Prisma, ProposalStatus } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { AppException } from '../../common/errors/app.exception.js';
 import { ErrorCode } from '../../common/errors/error-codes.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { AgentRunsService } from '../agent-runs/agent-runs.service.js';
 import { AuditLogsService } from '../audit-logs/audit-logs.service.js';
 import { CreateCaseDto } from './dto/create-case.dto.js';
 import { ListCasesDto } from './dto/list-cases.dto.js';
@@ -53,6 +54,7 @@ export class CasesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
+    @Optional() private readonly agentRunsService?: AgentRunsService,
   ) {}
 
   private generateCaseNumber(): string {
@@ -213,6 +215,8 @@ export class CasesService {
   }
 
   async listCases(queryDto: ListCasesDto) {
+    await this.agentRunsService?.reapStaleRunsIfDue();
+
     const { status, caseType, q, page, limit } = queryDto;
     const skip = (page - 1) * limit;
 
@@ -273,6 +277,8 @@ export class CasesService {
   }
 
   async getCaseById(caseId: string) {
+    await this.agentRunsService?.reapStaleRuns(caseId);
+
     const caseRecord = await this.prisma.case.findUnique({
       where: { id: caseId },
       include: CASE_DETAIL_INCLUDE,

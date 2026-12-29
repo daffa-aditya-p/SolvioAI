@@ -87,6 +87,112 @@ export function createCoreApi(baseUrl: string, fetcher?: typeof fetch) {
     createCase(session: CoreAuth, body: Schemas['CreateCaseRequest']) {
       return unpack(api.POST('/api/v1/cases', { headers: bearer(session), body }));
     },
+    async closeCase(session: CoreAuth, caseId: string, signal?: AbortSignal) {
+      requireUuid(caseId, 'case');
+      return unpack(api.POST('/api/v1/cases/{caseId}/close', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        signal,
+      }));
+    },
+    async uploadEvidence(
+      session: CoreAuth,
+      caseId: string,
+      file: Blob,
+      evidenceType: Schemas['EvidenceType'],
+      signal?: AbortSignal,
+    ) {
+      requireUuid(caseId, 'case');
+      return unpack(api.POST('/api/v1/cases/{caseId}/evidences', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        body: { file, evidenceType } as unknown as {
+          file: string;
+          evidenceType: Schemas['EvidenceType'];
+        },
+        bodySerializer(payload) {
+          const form = new FormData();
+          const data = payload as unknown as { file: Blob; evidenceType: string };
+          form.append('evidenceType', data.evidenceType);
+          form.append('file', data.file);
+          return form;
+        },
+        signal,
+      }));
+    },
+    async downloadEvidence(session: CoreAuth, evidenceId: string, signal?: AbortSignal) {
+      requireUuid(evidenceId, 'evidence');
+      return unpack<Blob>(api.GET('/api/v1/evidences/{evidenceId}', {
+        headers: bearer(session),
+        params: { path: { evidenceId } },
+        parseAs: 'blob',
+        signal,
+      }) as Promise<{ data?: Blob; error?: unknown; response: Response }>);
+    },
+    async startAgentRun(session: CoreAuth, caseId: string, signal?: AbortSignal) {
+      requireUuid(caseId, 'case');
+      return unpack(api.POST('/api/v1/cases/{caseId}/agent-runs', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        signal,
+      }));
+    },
+    async getAgentRun(session: CoreAuth, runId: string, signal?: AbortSignal) {
+      requireUuid(runId, 'agent run');
+      return unpack(api.GET('/api/v1/agent-runs/{runId}', {
+        headers: bearer(session),
+        params: { path: { runId } },
+        signal,
+      }));
+    },
+    async getCaseTimeline(session: CoreAuth, caseId: string, signal?: AbortSignal) {
+      requireUuid(caseId, 'case');
+      return unpack(api.GET('/api/v1/cases/{caseId}/timeline', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        signal,
+      }));
+    },
+    async listProposals(session: CoreAuth, caseId: string, signal?: AbortSignal) {
+      requireUuid(caseId, 'case');
+      return unpack(api.GET('/api/v1/cases/{caseId}/proposals', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        signal,
+      }));
+    },
+    async approveProposal(session: CoreAuth, proposalId: string, reason?: string) {
+      requireUuid(proposalId, 'proposal');
+      const trimmed = reason?.trim();
+      return unpack(api.POST('/api/v1/proposals/{proposalId}/approve', {
+        headers: bearer(session),
+        params: { path: { proposalId } },
+        body: trimmed ? { reason: trimmed } : {},
+      }));
+    },
+    async rejectProposal(session: CoreAuth, proposalId: string, reason: string) {
+      requireUuid(proposalId, 'proposal');
+      return unpack(api.POST('/api/v1/proposals/{proposalId}/reject', {
+        headers: bearer(session),
+        params: { path: { proposalId } },
+        body: { reason: reason.trim() },
+      }));
+    },
+    async listActions(session: CoreAuth, caseId: string, signal?: AbortSignal) {
+      requireUuid(caseId, 'case');
+      return unpack(api.GET('/api/v1/cases/{caseId}/actions', {
+        headers: bearer(session),
+        params: { path: { caseId } },
+        signal,
+      }));
+    },
+    async markActionCompleted(session: CoreAuth, actionId: string) {
+      requireUuid(actionId, 'action');
+      return unpack(api.POST('/api/v1/actions/{actionId}/mark-completed', {
+        headers: bearer(session),
+        params: { path: { actionId } },
+      }));
+    },
   };
 }
 

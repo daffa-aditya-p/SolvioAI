@@ -60,6 +60,8 @@ const ACTION_STATUS_META: Record<
   FAILED: { label: 'FAILED', tone: 'crimson' },
   CANCELLED: { label: 'CANCELLED', tone: 'zinc' },
   REQUESTED: { label: 'REQUESTED', tone: 'amber' },
+  FULFILLING: { label: 'FULFILLING', tone: 'amber' },
+  SHIPPED: { label: 'SHIPPED', tone: 'indigo' },
   DELIVERED: { label: 'DELIVERED', tone: 'emerald' },
   BOOKED: { label: 'BOOKED', tone: 'amber' },
 };

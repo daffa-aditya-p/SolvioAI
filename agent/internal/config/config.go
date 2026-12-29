@@ -45,8 +45,9 @@ const (
 	defaultGroqBaseURL              = "https://api.groq.com/openai/v1/chat/completions"
 	defaultNvidiaModel              = "nvidia/nemotron-3.5-lightning-30b-a3b"
 	defaultNvidiaBaseURL            = "https://integrate.api.nvidia.com/v1/chat/completions"
-	defaultLLMProviderTimeoutSecond = 25
-	defaultLLMCooldownSecond        = 30
+	defaultLLMProviderTimeoutSecond   = 25
+	defaultLLMCooldownSecond          = 30
+	defaultAgentHoldKeepaliveSeconds  = 10
 
 	maxDurationSeconds = math.MaxInt64 / int64(time.Second)
 )
@@ -93,6 +94,8 @@ type Config struct {
 	AgentMaxConcurrency  int
 	AgentShutdownTimeout time.Duration
 	AgentExecutionMode   ExecutionMode
+	AgentHoldStream      bool
+	AgentHoldKeepalive   time.Duration
 }
 
 // Load parses and validates configuration from the process environment.
@@ -240,6 +243,16 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		cfg.AgentExecutionMode = ExecutionMode(rawMode)
 	default:
 		return Config{}, fmt.Errorf("AGENT_EXECUTION_MODE must be %q or %q, got %q", ExecutionModeAsync, ExecutionModeSync, rawMode)
+	}
+
+	defaultHoldStream := lookupString(lookup, "VERCEL", "") == "1" && cfg.AgentExecutionMode == ExecutionModeAsync
+	cfg.AgentHoldStream, err = lookupBool(lookup, "AGENT_HOLD_STREAM", defaultHoldStream)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.AgentHoldKeepalive, err = lookupPositiveSeconds(lookup, "AGENT_HOLD_KEEPALIVE_SECONDS", defaultAgentHoldKeepaliveSeconds)
+	if err != nil {
+		return Config{}, err
 	}
 
 	return cfg, nil
@@ -422,6 +435,25 @@ func lookupString(lookup func(string) (string, bool), key, fallback string) stri
 		return fallback
 	}
 	return trimmed
+}
+
+func lookupBool(lookup func(string) (string, bool), key string, fallback bool) (bool, error) {
+	raw, ok := lookup(key)
+	if !ok {
+		return fallback, nil
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return fallback, nil
+	}
+	switch trimmed {
+	case "true", "1", "yes":
+		return true, nil
+	case "false", "0", "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false, got %q", key, strings.TrimSpace(raw))
+	}
 }
 
 func lookupInt(lookup func(string) (string, bool), key string, fallback int) (int, error) {

@@ -6,25 +6,33 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"solvio-agent/internal/config"
 	"solvio-agent/internal/coreapi"
 	"solvio-agent/internal/schemas"
 )
 
-const maxDispatchBodyBytes = 64 << 10 // 64 KiB
+const (
+	maxDispatchBodyBytes     = 64 << 10 // 64 KiB
+	defaultHoldKeepalive     = 10 * time.Second
+	holdStreamHeader         = "X-Solvio-Hold-Stream"
+)
 
 type dispatchHandler struct {
 	ready       func() (bool, []string)
 	runnerReady func() bool
 	execMode    config.ExecutionMode
+	holdStream  bool
+	keepalive   time.Duration
 	dispatchFn  DispatchFuncs
 }
 
 // DispatchFuncs wires async and sync dispatch functions cleanly.
 type DispatchFuncs struct {
-	Async func(runID, caseID string) (alreadyRunning bool)
-	Sync  func(r *http.Request, runID, caseID string) (alreadyRunning bool, status schemas.AgentRunStatus)
+	Async        func(runID, caseID string) (alreadyRunning bool)
+	AsyncTracked func(runID, caseID string) (alreadyRunning bool, done <-chan struct{})
+	Sync         func(r *http.Request, runID, caseID string) (alreadyRunning bool, status schemas.AgentRunStatus)
 }
 
 func (h *dispatchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +53,7 @@ func (h *dispatchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if (h.runnerReady != nil && !h.runnerReady()) ||
 		(h.execMode == config.ExecutionModeSync && h.dispatchFn.Sync == nil) ||
-		(h.execMode != config.ExecutionModeSync && h.dispatchFn.Async == nil) {
+		(h.execMode != config.ExecutionModeSync && h.dispatchFn.Async == nil && h.dispatchFn.AsyncTracked == nil) {
 		writeError(w, http.StatusServiceUnavailable, schemas.ErrorCode("SERVICE_UNAVAILABLE"), "Agent runner is not initialized", nil, reqID)
 		return
 	}
@@ -86,12 +94,77 @@ func (h *dispatchHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	alreadyRunning := h.dispatchFn.Async(req.RunID, req.CaseID)
-	writeJSON(w, http.StatusAccepted, schemas.AgentDispatchResponse{
+	hold := h.shouldHoldStream(r)
+	var (
+		alreadyRunning bool
+		done           <-chan struct{}
+	)
+	if hold && h.dispatchFn.AsyncTracked != nil {
+		alreadyRunning, done = h.dispatchFn.AsyncTracked(req.RunID, req.CaseID)
+	} else if h.dispatchFn.Async != nil {
+		alreadyRunning = h.dispatchFn.Async(req.RunID, req.CaseID)
+	} else {
+		alreadyRunning, _ = h.dispatchFn.AsyncTracked(req.RunID, req.CaseID)
+	}
+
+	resp := schemas.AgentDispatchResponse{
 		Accepted:       true,
 		RunID:          req.RunID,
 		AlreadyRunning: alreadyRunning,
-	})
+	}
+
+	if !hold || alreadyRunning || done == nil {
+		writeJSON(w, http.StatusAccepted, resp)
+		return
+	}
+
+	h.writeAcceptedStreamAndHold(w, r, resp, done)
+}
+
+func (h *dispatchHandler) shouldHoldStream(r *http.Request) bool {
+	hdr := strings.ToLower(strings.TrimSpace(r.Header.Get(holdStreamHeader)))
+	switch hdr {
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	default:
+		return h.holdStream
+	}
+}
+
+func (h *dispatchHandler) writeAcceptedStreamAndHold(w http.ResponseWriter, r *http.Request, resp schemas.AgentDispatchResponse, done <-chan struct{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusAccepted)
+
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(resp)
+
+	rc := http.NewResponseController(w)
+	_ = rc.Flush()
+
+	interval := h.keepalive
+	if interval <= 0 {
+		interval = defaultHoldKeepalive
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-done:
+			return
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if _, err := w.Write([]byte("\n")); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+	}
 }
 
 func parseStrictDispatchRequest(raw []byte) (schemas.AgentDispatchRequest, []schemas.ErrorDetail) {

@@ -194,3 +194,96 @@ test('demo preview checks case ownership and does not fabricate missing uploads'
   localStorage.setItem('solvio_mock_db_v1', JSON.stringify(db));
   await assert.rejects(mockEngine.fetchEvidenceBlob(demo, seedCase.id, 'missing-photo'), { status: 404 });
 });
+
+test('live Core workspace methods hit public OpenAPI endpoints and adapt without inventing stock', async () => {
+  const runId = '00000000-0000-4000-8000-000000000004';
+  const evidenceId = '00000000-0000-4000-8000-000000000005';
+  const proposalId = '00000000-0000-4000-8000-000000000006';
+  const actionId = '00000000-0000-4000-8000-000000000007';
+  const compId = '00000000-0000-4000-8000-000000000008';
+  const whId = '00000000-0000-4000-8000-000000000009';
+
+  const seen = [];
+  const api = createCoreApi(baseUrl, async (request) => {
+    const url = new URL(request.url);
+    seen.push(`${request.method} ${url.pathname}`);
+    assert.equal(request.headers.get('Authorization'), 'Bearer test-core-token');
+
+    if (request.method === 'POST' && url.pathname === `/api/v1/cases/${caseId}/evidences`) {
+      const form = await request.formData();
+      assert.equal(form.get('evidenceType'), 'DAMAGE_PHOTO');
+      assert.ok(form.get('file'));
+      return json({ id: evidenceId, caseId, evidenceType: 'DAMAGE_PHOTO', originalFileName: 'photo.png', mimeType: 'image/png', fileSizeBytes: png.length, uploadedAt: '2026-12-29T00:00:00Z' }, 201);
+    }
+    if (request.method === 'GET' && url.pathname === `/api/v1/evidences/${evidenceId}`) {
+      return new Response(png, { status: 200, headers: { 'Content-Type': 'image/png' } });
+    }
+    if (request.method === 'POST' && url.pathname === `/api/v1/cases/${caseId}/agent-runs`) {
+      return json({ runId, caseId, status: 'QUEUED', accepted: true, createdAt: '2026-12-29T00:00:00Z' }, 202);
+    }
+    if (request.method === 'GET' && url.pathname === `/api/v1/agent-runs/${runId}`) {
+      return json({ id: runId, caseId, status: 'COMPLETED', startedAt: '2026-12-29T00:00:01Z', finishedAt: '2026-12-29T00:00:05Z', failureCode: null, failureMessage: null, createdAt: '2026-12-29T00:00:00Z' });
+    }
+    if (request.method === 'POST' && url.pathname === `/api/v1/proposals/${proposalId}/approve`) {
+      assert.deepEqual(await request.json(), {});
+      return json({ proposalStatus: 'EXECUTED', caseStatus: 'ACTION_IN_PROGRESS', actionId });
+    }
+    if (request.method === 'POST' && url.pathname === `/api/v1/proposals/${proposalId}/reject`) {
+      assert.deepEqual(await request.json(), { reason: 'Stock mismatch' });
+      return json({
+        id: proposalId, caseId, agentRunId: runId, proposalType: 'SHIP_REPLACEMENT_COMPONENT', status: 'REJECTED',
+        summary: 'Ship hinge', rationale: 'In warranty', supportingFacts: [{ key: 'Stock', value: 4, source: 'Core' }],
+        action: { type: 'SHIP_REPLACEMENT_COMPONENT', componentId: compId, componentName: 'Hinge', quantity: 1, sourceWarehouseId: whId, warehouseName: 'WH-JKT-01', quantityAvailable: 4 },
+        customerMessageDraft: null, createdAt: '2026-12-29T00:00:00Z',
+      });
+    }
+    if (request.method === 'POST' && url.pathname === `/api/v1/actions/${actionId}/mark-completed`) {
+      return json({
+        id: actionId, caseId, proposalId, actionType: 'SHIP_REPLACEMENT_COMPONENT', status: 'COMPLETED', executedAt: '2026-12-29T00:00:06Z', completedAt: '2026-12-29T00:00:08Z',
+        replacementRequest: { id: 'req-1', status: 'DELIVERED', componentId: compId, warehouseId: whId, quantity: 1 },
+        serviceBooking: null,
+      });
+    }
+    if (request.method === 'POST' && url.pathname === `/api/v1/cases/${caseId}/close`) {
+      return json({
+        id: caseId, caseNumber: 'CASE-1', caseType: 'MISSING_COMPONENT', status: 'CLOSED', description: 'Hinge missing', affectedQuantity: 1,
+        order: { id: orderId, orderNumber: 'ORD-1', purchasedAt: '2026-12-15T00:00:00Z', customerName: 'Fixture', itemCount: 1 },
+        orderItem: { id: 'oi-1', quantity: 1, product: { id: 'p-1', sku: 'P1', name: 'Desk', category: 'Office' }, components: [{ id: compId, sku: 'C1', name: 'Hinge', quantityPerProduct: 2, requiresTechnician: false }] },
+        evidences: [], createdAt: '2026-12-15T00:00:00Z', requestedEvidenceType: null,
+      });
+    }
+    throw new Error(`Unexpected call: ${request.method} ${url.pathname}`);
+  });
+
+  const ev = await api.uploadEvidence(session, caseId, new Blob([png], { type: 'image/png' }), 'DAMAGE_PHOTO');
+  assert.equal(ev.id, evidenceId);
+  const downloaded = await api.downloadEvidence(session, evidenceId);
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), png);
+  const started = await api.startAgentRun(session, caseId);
+  assert.equal(started.runId, runId);
+  const runSummary = await api.getAgentRun(session, runId);
+  assert.equal(runSummary.status, 'COMPLETED');
+  const approved = await api.approveProposal(session, proposalId);
+  assert.equal(approved.actionId, actionId);
+  const rejected = await api.rejectProposal(session, proposalId, '  Stock mismatch  ');
+  assert.equal(rejected.status, 'REJECTED');
+  const completed = await api.markActionCompleted(session, actionId);
+  assert.equal(completed.status, 'COMPLETED');
+  const closed = await api.closeCase(session, caseId);
+  assert.equal(closed.status, 'CLOSED');
+
+  const workspace = views.toCaseDetailWorkspace(
+    closed,
+    [{ id: 't1', type: 'AGENT_EVENT', subType: 'RUN_STARTED', occurredAt: '2026-12-29T00:00:01Z', title: 'RUN_STARTED', summary: 'Started', actorType: 'AI_AGENT', actorName: 'KITO', metadata: { runId } }],
+    [rejected],
+    [completed],
+    runSummary,
+  );
+  assert.equal(views.extractLatestRunIdFromTimeline([{ id: 't1', type: 'AGENT_EVENT', occurredAt: '2026-12-29T00:00:01Z', title: 'RUN_STARTED', actorType: 'AI_AGENT', metadata: { runId } }]), runId);
+  assert.equal(workspace.latestRun?.id, runId);
+  assert.equal(workspace.order.items[0].bomComponents[0].warehouseStockTotal, undefined);
+  assert.equal(workspace.proposal?.supportingFacts[0], 'Stock: 4 (Core)');
+  assert.equal(workspace.resolutionAction?.replacementRequest?.componentName, 'Hinge');
+  assert.equal(workspace.resolutionAction?.replacementRequest?.warehouseName, 'WH-JKT-01');
+  assert.equal(seen.length, 8);
+});

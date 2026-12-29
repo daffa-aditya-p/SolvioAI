@@ -1,7 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ActorType, AgentRunStatus, CaseStatus, Prisma } from '@prisma/client';
+import { waitUntil } from '@vercel/functions';
+import { timingSafeEqual } from 'node:crypto';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { URL } from 'node:url';
@@ -40,6 +42,29 @@ const ALLOWED_STATUS_TRANSITIONS: Record<AgentRunStatus, AgentRunStatus[]> = {
 
 const DISPATCH_CONNECT_TIMEOUT_MS = 3_000;
 const DISPATCH_RESPONSE_TIMEOUT_MS = 5_000;
+
+function withRunMetadata(
+  base: Prisma.JsonValue | null | undefined,
+  runId?: string,
+): Record<string, unknown> | null {
+  const obj =
+    base && typeof base === 'object' && !Array.isArray(base)
+      ? { ...(base as Record<string, unknown>) }
+      : {};
+  if (runId && obj.runId === undefined) {
+    obj.runId = runId;
+  }
+  return Object.keys(obj).length > 0 ? obj : null;
+}
+
+function timingSafeMatch(provided: string | undefined, expected: string): boolean {
+  if (!provided || !expected) {
+    return false;
+  }
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 function canonicalJson(value: unknown): string {
   if (value === null || value === undefined) {
@@ -132,7 +157,12 @@ export class AgentRunsService {
   private readonly logger = new Logger(AgentRunsService.name);
   private readonly agentServiceUrl: string;
   private readonly coreServiceKey: string;
+  private readonly cronSecret: string;
   private readonly staleSeconds: number;
+  private readonly dispatchHoldStream: boolean;
+  private readonly dispatchTimeoutMs: number;
+  private lastGlobalReapAtMs = 0;
+  private globalReapInFlight: Promise<number> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -143,11 +173,39 @@ export class AgentRunsService {
       this.config.get<string>('agent.baseUrl') || 'http://localhost:8000'
     ).replace(/\/+$/, '');
     this.coreServiceKey =
-    this.config.get<string>('agent.coreToAgentSecret') || '';
+      this.config.get<string>('agent.coreToAgentSecret') || '';
+    this.cronSecret = this.config.get<string>('cronSecret') || '';
     this.staleSeconds = this.config.get<number>('agent.staleSeconds') || 240;
+    this.dispatchHoldStream = Boolean(
+      this.config.get<boolean>('agent.holdStream'),
+    );
+    this.dispatchTimeoutMs =
+      this.config.get<number>('agent.dispatchTimeoutMs') ||
+      DISPATCH_RESPONSE_TIMEOUT_MS;
+  }
+
+  assertCronAuthorized(authorization?: string, coreServiceKey?: string): void {
+    const bearerToken = authorization?.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length).trim()
+      : undefined;
+    const validCronSecret =
+      Boolean(this.cronSecret) && timingSafeMatch(bearerToken, this.cronSecret);
+    const validServiceKey = timingSafeMatch(
+      coreServiceKey,
+      this.coreServiceKey,
+    );
+    if (!validCronSecret && !validServiceKey) {
+      throw new AppException(
+        ErrorCode.INVALID_SERVICE_KEY,
+        'Unauthorized cron trigger',
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
   }
 
   async startRun(caseId: string, _dto: CreateAgentRunDto, actorUserId: string) {
+    await this.reapStaleRuns(caseId);
+
     const createdRun = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT id FROM "Case" WHERE id = ${caseId}::uuid FOR UPDATE
@@ -288,6 +346,8 @@ export class AgentRunsService {
   }
 
   async getRunById(runId: string) {
+    await this.reapStaleRuns(undefined, runId);
+
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
       select: {
@@ -310,6 +370,8 @@ export class AgentRunsService {
   }
 
   async getCaseTimeline(caseId: string) {
+    await this.reapStaleRuns(caseId);
+
     const caseExists = await this.prisma.case.findUnique({
       where: { id: caseId },
       select: { id: true },
@@ -372,15 +434,17 @@ export class AgentRunsService {
           summary: ev.summary,
           actorType: ActorType.AI_AGENT,
           actorName: 'KITO',
-          metadata: (ev.details as Record<string, unknown> | null) ?? null,
+          metadata: withRunMetadata(ev.details, ev.agentRunId),
         });
       }
     }
 
     for (const log of auditLogs) {
       let type:
-        'CASE_EVENT' | 'PROPOSAL_EVENT' | 'APPROVAL_EVENT' | 'ACTION_EVENT' =
-        'CASE_EVENT';
+        | 'CASE_EVENT'
+        | 'PROPOSAL_EVENT'
+        | 'APPROVAL_EVENT'
+        | 'ACTION_EVENT' = 'CASE_EVENT';
       if (
         log.action === 'PROPOSAL_APPROVED' ||
         log.action === 'PROPOSAL_REJECTED'
@@ -403,7 +467,10 @@ export class AgentRunsService {
         actorName:
           log.actorUser?.fullName ??
           (log.actorType === ActorType.AI_AGENT ? 'KITO' : null),
-        metadata: (log.metadata as Record<string, unknown> | null) ?? null,
+        metadata: withRunMetadata(
+          log.metadata,
+          log.entityType === 'AgentRun' ? log.entityId : undefined,
+        ),
       });
     }
 
@@ -619,18 +686,21 @@ export class AgentRunsService {
   }
 
   @Cron(CronExpression.EVERY_MINUTE)
-  async reapStaleRuns() {
+  async reapStaleRuns(caseId?: string, runId?: string): Promise<number> {
     const cutoff = new Date(Date.now() - this.staleSeconds * 1000);
     const staleRuns = await this.prisma.agentRun.findMany({
       where: {
         status: { in: [AgentRunStatus.QUEUED, AgentRunStatus.RUNNING] },
         lastActivityAt: { lt: cutoff },
+        ...(caseId ? { caseId } : {}),
+        ...(runId ? { id: runId } : {}),
       },
       select: { id: true },
     });
 
+    let reapedCount = 0;
     for (const stale of staleRuns) {
-      await this.prisma.$transaction(async (tx) => {
+      const didReap = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`
           SELECT id FROM "AgentRun" WHERE id = ${stale.id}::uuid FOR UPDATE
         `;
@@ -651,7 +721,7 @@ export class AgentRunsService {
             current.status !== AgentRunStatus.RUNNING) ||
           current.lastActivityAt >= cutoff
         ) {
-          return;
+          return false;
         }
 
         const now = new Date();
@@ -694,7 +764,100 @@ export class AgentRunsService {
           },
           tx,
         );
+        return true;
       });
+      if (didReap) {
+        reapedCount += 1;
+      }
+    }
+    return reapedCount;
+  }
+
+  async reapStaleRunsIfDue(minIntervalMs = 5_000): Promise<number> {
+    const now = Date.now();
+    if (now - this.lastGlobalReapAtMs < minIntervalMs) {
+      return 0;
+    }
+    if (!this.globalReapInFlight) {
+      this.globalReapInFlight = this.reapStaleRuns()
+        .then((count) => {
+          this.lastGlobalReapAtMs = Date.now();
+          return count;
+        })
+        .finally(() => {
+          this.globalReapInFlight = null;
+        });
+    }
+    return this.globalReapInFlight;
+  }
+
+  private async markInterruptedRunFailed(
+    runId: string,
+    caseId: string,
+    reason: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM "AgentRun" WHERE id = ${runId}::uuid FOR UPDATE
+        `;
+
+        const current = await tx.agentRun.findUnique({
+          where: { id: runId },
+          select: { id: true, status: true },
+        });
+        if (
+          !current ||
+          (current.status !== AgentRunStatus.QUEUED &&
+            current.status !== AgentRunStatus.RUNNING)
+        ) {
+          return;
+        }
+
+        const now = new Date();
+        await tx.agentRun.update({
+          where: { id: runId },
+          data: {
+            status: AgentRunStatus.FAILED,
+            failureCode: 'DISPATCH_STREAM_INTERRUPTED',
+            failureMessage: reason.slice(0, 500),
+            finishedAt: now,
+            lastActivityAt: now,
+          },
+        });
+
+        const proposal = await tx.resolutionProposal.findUnique({
+          where: { agentRunId: runId },
+          select: { id: true },
+        });
+        if (!proposal) {
+          await tx.case.updateMany({
+            where: { id: caseId, status: CaseStatus.INVESTIGATING },
+            data: { status: CaseStatus.OPEN },
+          });
+        }
+
+        await this.auditLogsService.record(
+          {
+            actorType: ActorType.SYSTEM,
+            action: 'AGENT_RUN_STREAM_INTERRUPTED',
+            entityType: 'AgentRun',
+            entityId: runId,
+            metadata: {
+              caseId,
+              previousStatus: current.status,
+              newStatus: AgentRunStatus.FAILED,
+              failureCode: 'DISPATCH_STREAM_INTERRUPTED',
+            },
+          },
+          tx,
+        );
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Failed to finalize interrupted agent stream for run ${runId}: ${msg}`,
+      );
     }
   }
 
@@ -710,6 +873,15 @@ export class AgentRunsService {
     }
 
     const transport = isHttps ? https : http;
+    const responseTimeoutMs = this.dispatchTimeoutMs;
+    const headers: Record<string, string | number> = {
+      'Content-Type': 'application/json',
+      'Content-Length': payload.byteLength,
+      'X-Core-Service-Key': this.coreServiceKey,
+    };
+    if (this.dispatchHoldStream) {
+      headers['X-Solvio-Hold-Stream'] = 'true';
+    }
 
     return new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -748,19 +920,53 @@ export class AgentRunsService {
           port: url.port || (isHttps ? 443 : 80),
           path: `${url.pathname}${url.search}`,
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': payload.byteLength,
-            'X-Core-Service-Key': this.coreServiceKey,
-          },
+          headers,
         },
         (res) => {
-          res.resume();
           const status = res.statusCode ?? 0;
-          if (status === 202) {
-            succeed();
-          } else {
+          if (status !== 202) {
+            res.resume();
             fail(new Error(`Agent service responded with HTTP ${status}`));
+            return;
+          }
+
+          succeed();
+          res.resume();
+
+          if (this.dispatchHoldStream) {
+            const streamLifecycle = new Promise<void>((resolveStream) => {
+              let done = false;
+              const finish = (interruptionReason?: string) => {
+                if (done) return;
+                done = true;
+                if (interruptionReason) {
+                  void this.markInterruptedRunFailed(
+                    runId,
+                    caseId,
+                    interruptionReason,
+                  ).finally(resolveStream);
+                } else {
+                  resolveStream();
+                }
+              };
+
+              res.once('end', () => finish());
+              res.once('error', (streamErr) => {
+                finish(
+                  streamErr instanceof Error
+                    ? streamErr.message
+                    : String(streamErr),
+                );
+              });
+              res.once('close', () => {
+                if (!res.complete) {
+                  finish('Agent execution stream closed before completion');
+                } else {
+                  finish();
+                }
+              });
+            });
+            waitUntil(streamLifecycle);
           }
         },
       );
@@ -768,10 +974,10 @@ export class AgentRunsService {
       responseTimer = setTimeout(() => {
         req.destroy(
           new Error(
-            `Agent dispatch response timed out after ${DISPATCH_RESPONSE_TIMEOUT_MS}ms`,
+            `Agent dispatch response timed out after ${responseTimeoutMs}ms`,
           ),
         );
-      }, DISPATCH_RESPONSE_TIMEOUT_MS);
+      }, responseTimeoutMs);
 
       req.on('socket', (socket) => {
         if (socket.connecting) {

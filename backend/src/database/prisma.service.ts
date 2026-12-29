@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
+import { attachDatabasePool } from '@vercel/functions';
 import { Pool } from 'pg';
 
 @Injectable()
@@ -15,6 +16,7 @@ export class PrismaService
     const pool = new Pool({
       connectionString: config.get<string>('databaseUrl'),
     });
+    attachDatabasePool(pool);
     const adapter = new PrismaPg(pool);
     super({ adapter });
     this.pool = pool;

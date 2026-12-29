@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -71,5 +72,17 @@ export class AgentRunsController {
     @Body() dto: UpdateAgentRunStatusDto,
   ) {
     return this.agentRunsService.updateStatus(runId, dto);
+  }
+
+  @Public()
+  @Get('internal/v1/cron/reap-stale-runs')
+  @HttpCode(HttpStatus.OK)
+  async cronReapStaleRuns(
+    @Headers('authorization') authorization?: string,
+    @Headers('x-core-service-key') coreServiceKey?: string,
+  ) {
+    this.agentRunsService.assertCronAuthorized(authorization, coreServiceKey);
+    const reaped = await this.agentRunsService.reapStaleRuns();
+    return { ok: true, reaped };
   }
 }

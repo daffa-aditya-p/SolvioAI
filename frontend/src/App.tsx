@@ -6,8 +6,6 @@ import { CaseQueuePage } from './pages/CaseQueuePage';
 import { CaseWorkspacePage } from './pages/CaseWorkspacePage';
 import { CreateCasePage } from './pages/CreateCasePage';
 import { LoginPage } from './pages/LoginPage';
-import { LiveCasePage } from './pages/LiveCasePage';
-import { getApiMode } from './api/client';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -20,7 +18,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 }
 
 function CaseRoute() {
-  return getApiMode() === 'live' ? <LiveCasePage /> : <CaseWorkspacePage />;
+  return <CaseWorkspacePage />;
 }
 
 export function App() {

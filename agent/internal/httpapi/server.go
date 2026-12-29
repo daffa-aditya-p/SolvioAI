@@ -28,6 +28,8 @@ func NewHandler(deps Dependencies) http.Handler {
 		ready:       deps.CheckReady,
 		runnerReady: deps.RunnerReady,
 		execMode:    deps.Config.AgentExecutionMode,
+		holdStream:  deps.Config.AgentHoldStream,
+		keepalive:   deps.Config.AgentHoldKeepalive,
 		dispatchFn:  deps.Dispatch,
 	}
 

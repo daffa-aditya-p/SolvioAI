@@ -8,10 +8,8 @@ import { APP_GUARD } from '@nestjs/core';
 import { RolesGuard } from './common/guards/roles.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { AuthModule } from './modules/auth/auth.module.js';
-import { AuthService } from './modules/auth/auth.service.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
-import { OrdersService } from './modules/orders/orders.service.js';
 import { OrdersController } from './modules/orders/orders.controller.js';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module.js';
 import { CasesModule } from './modules/cases/cases.module.js';
@@ -23,6 +21,9 @@ import { InternalAgentToolsModule } from './modules/internal-agent-tools/interna
 import { AgentRunsModule } from './modules/agent-runs/agent-runs.module.js';
 import { ProposalsModule } from './modules/proposals/proposals.module.js';
 import { ActionsModule } from './modules/actions/actions.module.js';
+
+const enableInternalCron =
+  process.env.VERCEL !== '1' && process.env.DISABLE_INTERNAL_CRON !== 'true';
 
 @Module({
   imports: [
@@ -39,7 +40,7 @@ import { ActionsModule } from './modules/actions/actions.module.js';
         },
       ],
     }),
-    ScheduleModule.forRoot(),
+    ...(enableInternalCron ? [ScheduleModule.forRoot()] : []),
     DatabaseModule,
     AuthModule,
     OrdersModule,

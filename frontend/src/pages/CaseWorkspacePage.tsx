@@ -12,7 +12,7 @@ import { ContextBomCard } from '../components/workspace/ContextBomCard';
 import { EvidenceCard } from '../components/workspace/EvidenceCard';
 import { ProposalReviewCard } from '../components/workspace/ProposalReviewCard';
 import { useAuth } from '../context/AuthContext';
-import type { AgentRun, AgentRunStatus, CaseDetail } from '../types/domain';
+import type { AgentRun, AgentRunStatus, WorkspaceCaseDetail } from '../types/domain';
 import { formatDateTime } from '../utils/format';
 
 const TERMINAL_RUN_STATUSES: AgentRunStatus[] = [
@@ -31,7 +31,7 @@ export function CaseWorkspacePage() {
   const { caseId } = useParams<{ caseId: string }>();
   const { session, isSupervisor, handleAuthError } = useAuth();
 
-  const [caseDetail, setCaseDetail] = useState<CaseDetail | null>(null);
+  const [caseDetail, setCaseDetail] = useState<WorkspaceCaseDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
 
@@ -217,7 +217,8 @@ export function CaseWorkspacePage() {
                   {caseDetail.description}
                 </p>
                 <div className="text-xs tabular-nums text-ink-muted">
-                  Order {caseDetail.order.orderNumber} · Created by {caseDetail.createdByEmail} on{' '}
+                  Order {caseDetail.order.orderNumber}
+                  {caseDetail.createdByEmail ? ` · Created by ${caseDetail.createdByEmail}` : ''} on{' '}
                   {formatDateTime(caseDetail.createdAt)}
                 </div>
               </div>

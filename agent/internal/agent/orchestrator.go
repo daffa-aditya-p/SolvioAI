@@ -145,19 +145,28 @@ func (o *Orchestrator) Metrics() *Metrics {
 // DispatchAsync claims runID atomically and spawns one background goroutine.
 // Returns alreadyRunning=true (without spawning) if runID was already claimed.
 func (o *Orchestrator) DispatchAsync(runID, caseID string) (alreadyRunning bool) {
+	alreadyRunning, _ = o.DispatchAsyncTracked(runID, caseID)
+	return alreadyRunning
+}
+
+// DispatchAsyncTracked behaves identically to DispatchAsync and additionally
+// returns a channel closed once the background run finishes (nil when alreadyRunning).
+func (o *Orchestrator) DispatchAsyncTracked(runID, caseID string) (alreadyRunning bool, done <-chan struct{}) {
 	if !o.idempotency.TryClaim(runID) {
 		o.metrics.IncDuplicateSkipped()
 		o.logger.Info("duplicate run dispatch ignored", "runId", runID, "caseId", caseID)
-		return true
+		return true, nil
 	}
 
+	ch := make(chan struct{})
 	o.metrics.IncAcceptedAsync()
 	o.wg.Add(1)
 	go func() {
+		defer close(ch)
 		defer o.wg.Done()
 		o.Execute(o.rootCtx, runID, caseID)
 	}()
-	return false
+	return false, ch
 }
 
 // DispatchSync runs synchronously inside reqCtx strictly for opt-in

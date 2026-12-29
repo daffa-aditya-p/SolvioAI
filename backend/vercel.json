@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "buildCommand": "npx prisma generate && npm run build",
+  "crons": [
+    {
+      "path": "/internal/v1/cron/reap-stale-runs",
+      "schedule": "0 0 * * *"
+    }
+  ]
+}

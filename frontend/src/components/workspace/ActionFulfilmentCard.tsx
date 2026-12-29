@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { solvioApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
-import type { CaseDetail } from '../../types/domain';
+import type { WorkspaceCaseDetail } from '../../types/domain';
 import { formatDateTime } from '../../utils/format';
 import { ErrorBanner } from '../ErrorBanner';
 import { ActionStatusBadge } from '../StatusBadge';
 
 interface ActionFulfilmentCardProps {
-  caseDetail: CaseDetail;
+  caseDetail: WorkspaceCaseDetail;
   onUpdated: () => Promise<void> | void;
 }
 
@@ -67,7 +67,7 @@ export function ActionFulfilmentCard({
         <div className="mt-3.5 rounded-xl border border-border border-l-4 border-l-wood-oak bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-ink">
-              Parts shipment: <span>{action.replacementRequest.referenceCode}</span>
+              Parts shipment: <span>{action.replacementRequest.referenceCode ?? action.replacementRequest.id.slice(0, 8)}</span>
             </span>
             <ActionStatusBadge status={action.replacementRequest.status} />
           </div>
@@ -75,7 +75,8 @@ export function ActionFulfilmentCard({
             <div>
               <dt className="text-ink-muted">Part</dt>
               <dd className="font-semibold text-ink">
-                {action.replacementRequest.componentName} ({action.replacementRequest.componentCode})
+                {action.replacementRequest.componentName}
+                {action.replacementRequest.componentCode ? ` (${action.replacementRequest.componentCode})` : ''}
               </dd>
             </div>
             <div>
@@ -104,23 +105,27 @@ export function ActionFulfilmentCard({
         <div className="mt-3.5 border-l-2 border-border-strong bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-ink">
-              Technician booking: <span>{action.serviceBooking.bookingReference}</span>
+              Technician booking: <span>{action.serviceBooking.bookingReference ?? action.serviceBooking.id.slice(0, 8)}</span>
             </span>
             <ActionStatusBadge status={action.serviceBooking.status} />
           </div>
           <dl className="mt-2.5 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-            <div>
-              <dt className="text-ink-muted">Technician</dt>
-              <dd className="font-semibold text-ink">
-                {action.serviceBooking.technicianName}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-ink-muted">Service area</dt>
-              <dd className="font-semibold tabular-nums text-ink">
-                {action.serviceBooking.serviceArea}
-              </dd>
-            </div>
+            {action.serviceBooking.technicianName && (
+              <div>
+                <dt className="text-ink-muted">Technician</dt>
+                <dd className="font-semibold text-ink">
+                  {action.serviceBooking.technicianName}
+                </dd>
+              </div>
+            )}
+            {action.serviceBooking.serviceArea && (
+              <div>
+                <dt className="text-ink-muted">Service area</dt>
+                <dd className="font-semibold tabular-nums text-ink">
+                  {action.serviceBooking.serviceArea}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-ink-muted">Scheduled visit</dt>
               <dd className="font-semibold tabular-nums text-ink">

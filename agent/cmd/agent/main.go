@@ -81,8 +81,5 @@ func main() {
 }
 
 func maxWriteTimeout(cfg config.Config) time.Duration {
-	if cfg.AgentExecutionMode == config.ExecutionModeSync {
-		return cfg.AgentRunTimeout + 15*time.Second
-	}
-	return 30 * time.Second
+	return cfg.AgentRunTimeout + 30*time.Second
 }

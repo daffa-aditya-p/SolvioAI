@@ -22,21 +22,20 @@ agent/ (Go ADK Harness — KITO)
     └── Multi-LLM rotation: Gemini 1 -> Groq -> Gemini 2 (+ emergency NVIDIA NIM)
 ```
 
-## Included Patches in This Monorepo
+## Included Patches & Vercel Adaptations in This Monorepo
 
 - **`backend/`**:
-  - Fixed `validatePositiveIntegerEnv` regex (`/^\d$/` → `/^\d+$/`) in `src/config/configuration.ts`.
-  - Guarded `rejectProposal` against `STALE` and non-`PENDING_APPROVAL` proposals in `src/modules/proposals/proposals.service.ts`.
-  - Added `@Roles(UserRole.SUPERVISOR)` to `POST /api/v1/cases/:caseId/close` in `src/modules/cases/cases.controller.ts`.
-  - Fixed `dispatchToAgent` catch race with `updateMany({ where: { id, status: QUEUED } })` in `src/modules/agent-runs/agent-runs.service.ts`.
+  - Vercel Fluid Compute + NestJS native support (`backend/vercel.json`, `attachDatabasePool(pool)` for `pg.Pool`).
+  - HTTP `202` dispatch with `@vercel/functions` `waitUntil()` + `X-Solvio-Hold-Stream: true` so `POST /api/v1/cases/:caseId/agent-runs` still returns `202` immediately while the Go agent finishes asynchronously inside Fluid Compute (`300s` Hobby / `800s` Pro), plus interruption cleanup if a stream resets prematurely.
+  - Private Vercel Blob storage (`access: 'private'`, auto-enabled when Blob store / `BLOB_READ_WRITE_TOKEN` is linked, binary stays behind JWT `GET /api/v1/evidences/:evidenceId`), with `/tmp/solvio-evidence` fallback on `VERCEL=1` when unlinked.
+  - Internal `@Cron` skipped on `VERCEL=1` in favor of lazy stale-run reaping (`240s`) on run/case endpoints + protected `GET /internal/v1/cron/reap-stale-runs`.
+  - Fixed `validatePositiveIntegerEnv` regex (`/^\d+$/`), `rejectProposal` `STALE` guard, `@Roles(UserRole.SUPERVISOR)` on `closeCase`, and `dispatchToAgent` failure race.
 - **`frontend/`**:
-  - Added `frontend/vercel.json` SPA rewrite (`/(.*) -> /index.html`).
-  - Fixed CSS selector `.work-rail nav[aria-label='Main navigation']` in `src/index.css`.
-  - Updated BOM keyword matching (`/kunci|lock|key/`) in `src/api/mockEngine.ts`.
-  - Translated remaining Indonesian UI/error labels to English.
+  - Wired full **Live Core Mode** for `/cases/:caseId` (`CaseWorkspacePage` connected to all 17 public Core OpenAPI routes: investigations, polling, evidence upload/download, proposals, approvals/rejections, fulfillment completion, close case) while preserving demo mock mode.
+  - Added `frontend/vercel.json` SPA rewrite (`/(.*) -> /index.html`), CSS rail fix, BOM keyword matching, and English UI labels.
 - **`agent/`**:
-  - Multi-provider primary rotation (`gemini-1` → `groq` → `gemini-2`, sticky per run) with circuit-breaker cooldowns and error detection (`429`, `503`/`529` high demand, `401`/`403`, timeouts, malformed JSON, empty responses).
-  - Emergency-only fallback to NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`).
+  - Go `1.26` + Google ADK Go `v1.11.0` with HTTP `202` streaming keepalive hold (`AGENT_HOLD_STREAM`, auto-enabled on `VERCEL=1` in `async` mode or via `X-Solvio-Hold-Stream: true`) while preserving immediate `202` response + background goroutine, 9 allowlisted tools, 12 iterations, and 180s budget.
+  - Multi-provider primary rotation (`gemini-1` → `groq` → `gemini-2`, sticky per run) with cooldowns and emergency-only fallback to NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`).
 
 ## Quick Start
 
@@ -67,17 +66,22 @@ npm ci
 npm run dev
 ```
 
-## Deployment Notes
+## Deploy All-on-Vercel (3 Projects from One Repo)
 
-Set the **Root Directory** per service when connecting this monorepo to your hosting platform:
+Import `daffa-aditya-p/SolvioAI` into **3 separate Vercel projects** and set **Root Directory** per project:
 
-- **`frontend/` → Vercel** (Root Directory: `frontend`; SPA rewrite included via `frontend/vercel.json`).
-- **`agent/` → Google Cloud Run** (recommended) using `agent/Dockerfile` and `agent/deploy/cloud-run.yaml`. Keep `--no-cpu-throttling` enabled so async `202` background goroutines finish cleanly.
-- **`backend/` → Google Cloud Run / container host** using `backend/Dockerfile` (easiest, supports 10 MB uploads & `@Cron` without refactor) or **Vercel** with Root Directory `backend` after migrating evidence storage to object storage (S3/R2), using presigned URLs for >4.5 MB uploads, running `prisma migrate deploy` externally, and replacing `@Cron(EVERY_MINUTE)` with an external scheduler.
+| Vercel Project | Root Directory | Key Requirements |
+| --- | --- | --- |
+| **1. `solvio-agent`** | `agent` | Fluid Compute enabled (`agent/vercel.json`). Disable **Deployment Protection** on Production so `solvio-backend` can POST to `/internal/v1/agent-runs`. |
+| **2. `solvio-backend`** | `backend` | Connect external PostgreSQL (Neon/Supabase) + Private **Vercel Blob Store**. Run `npx prisma migrate deploy && npx prisma db seed` once against `DATABASE_URL`. Disable **Deployment Protection** on Production so browser CORS & `solvio-agent` callbacks work. |
+| **3. `solvio-frontend`** | `frontend` | Set `VITE_API_BASE_URL=https://<your-backend>.vercel.app`. Sign in choosing **Live Core**. |
 
-> **Security:** Never commit `.env` files or real API keys. Use environment variables / Secret Manager in deployment.
+> **Vercel Hobby Limits & Security:**
+> - Keep `CORS_ORIGINS` set to your exact `https://<your-frontend>.vercel.app` URL (no `*`, no trailing slash).
+> - Vercel Function request body limit is `4.5 MB` on Hobby (keep live evidence uploads `<= 4.5 MB` when deploying on Vercel Hobby).
+> - Cloud Run (`--no-cpu-throttling`) via `agent/Dockerfile` and `backend/Dockerfile` also remains 100% supported.
+> - **Never commit `.env` files or real API keys.** Configure secrets in Vercel Environment Variables / Secret Manager.
 
-See each service's own README for detailed docs:
-- [`agent/README.md`](./agent/README.md) · [`agent/docs/DEPLOY_VERCEL_CLOUDRUN.md`](./agent/docs/DEPLOY_VERCEL_CLOUDRUN.md)
-- [`backend/README.md`](./backend/README.md)
-- [`frontend/README.md`](./frontend/README.md)
+See detailed guides:
+- [`agent/docs/DEPLOY_VERCEL_CLOUDRUN.md`](./agent/docs/DEPLOY_VERCEL_CLOUDRUN.md)
+- [`agent/README.md`](./agent/README.md) · [`backend/README.md`](./backend/README.md) · [`frontend/README.md`](./frontend/README.md)

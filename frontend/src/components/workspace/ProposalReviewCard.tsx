@@ -3,16 +3,16 @@ import { Check, CheckCircle2, Copy, Play, ShieldAlert, X } from 'lucide-react';
 import { solvioApi } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import type {
-  CaseDetail,
   EnrichedShipAction,
   EnrichedTechnicianAction,
+  WorkspaceCaseDetail,
 } from '../../types/domain';
 import { formatDateTime } from '../../utils/format';
 import { ErrorBanner } from '../ErrorBanner';
 import { ProposalStatusBadge } from '../StatusBadge';
 
 interface ProposalReviewCardProps {
-  caseDetail: CaseDetail;
+  caseDetail: WorkspaceCaseDetail;
   onUpdated: () => Promise<void> | void;
   onStartNewInvestigation: () => Promise<void> | void;
   startingNewRun: boolean;
@@ -76,6 +76,7 @@ export function ProposalReviewCard({
   };
 
   const handleCopyMessage = async () => {
+    if (!proposal.customerMessageDraft) return;
     try {
       await navigator.clipboard.writeText(proposal.customerMessageDraft);
       setCopiedDraft(true);
@@ -163,7 +164,7 @@ export function ProposalReviewCard({
             <div>
               <dt className="text-ink-muted">Replacement part</dt>
               <dd className="font-semibold text-ink">
-                {shipAction.componentName} ({shipAction.componentCode})
+                {shipAction.componentName}{shipAction.componentCode ? ` (${shipAction.componentCode})` : ''}
               </dd>
             </div>
             <div>
@@ -173,24 +174,28 @@ export function ProposalReviewCard({
             <div>
               <dt className="text-ink-muted">Source warehouse</dt>
               <dd className="font-semibold text-ink">
-                {shipAction.warehouseName} ({shipAction.warehouseCity})
+                {shipAction.warehouseName}{shipAction.warehouseCity ? ` (${shipAction.warehouseCity})` : ''}
               </dd>
             </div>
-            <div>
-              <dt className="text-ink-muted">Warehouse stock</dt>
-              <dd className="font-bold tabular-nums text-approve">
-                {shipAction.availableStock} unit
-              </dd>
-            </div>
+            {shipAction.availableStock !== undefined && (
+              <div>
+                <dt className="text-ink-muted">Warehouse stock</dt>
+                <dd className="font-bold tabular-nums text-approve">
+                  {shipAction.availableStock} unit
+                </dd>
+              </div>
+            )}
           </dl>
         )}
 
         {techAction && (
           <dl className="work-readout grid grid-cols-1 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-ink-muted">Assigned technician</dt>
-              <dd className="font-semibold text-ink">{techAction.technicianName}</dd>
-            </div>
+            {techAction.technicianName && (
+              <div>
+                <dt className="text-ink-muted">Assigned technician</dt>
+                <dd className="font-semibold text-ink">{techAction.technicianName}</dd>
+              </div>
+            )}
             <div>
               <dt className="text-ink-muted">Service area</dt>
               <dd className="font-semibold tabular-nums text-ink">
@@ -303,33 +308,35 @@ export function ProposalReviewCard({
           </div>
         )}
 
-        <div className="rounded-xl border border-border bg-surface-muted/70 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-ink-muted">
-              Customer message draft
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleCopyMessage()}
-              className="inline-flex min-h-[32px] items-center gap-1 rounded border border-border-strong bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-surface-muted"
-            >
-              {copiedDraft ? (
-                <>
-                  <Check className="h-3 w-3 text-approve" aria-hidden="true" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" aria-hidden="true" />
-                  <span>Copy</span>
-                </>
-              )}
-            </button>
+        {proposal.customerMessageDraft && (
+          <div className="rounded-xl border border-border bg-surface-muted/70 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink-muted">
+                Customer message draft
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyMessage()}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded border border-border-strong bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-surface-muted"
+              >
+                {copiedDraft ? (
+                  <>
+                    <Check className="h-3 w-3 text-approve" aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-ink">
+              {proposal.customerMessageDraft}
+            </p>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-ink">
-            {proposal.customerMessageDraft}
-          </p>
-        </div>
+        )}
 
         {proposal.status === 'REJECTED' && proposal.rejectionReason && (
           <div className="rounded border border-red-300 bg-red-50 p-3 text-xs text-red-900">

@@ -160,7 +160,8 @@ func New(rootCtx context.Context, cfg config.Config, opts ...Option) (*Applicati
 		app.Orchestrator = orch
 		app.runnerReady.Store(true)
 		dispatchFuncs = httpapi.DispatchFuncs{
-			Async: orch.DispatchAsync,
+			Async:        orch.DispatchAsync,
+			AsyncTracked: orch.DispatchAsyncTracked,
 			Sync: func(r *http.Request, runID, caseID string) (bool, schemas.AgentRunStatus) {
 				return orch.DispatchSync(r.Context(), runID, caseID)
 			},

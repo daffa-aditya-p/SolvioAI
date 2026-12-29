@@ -34,8 +34,8 @@ func main() {
 		logger.Error("invalid configuration", "error", err.Error())
 		os.Exit(1)
 	}
-	if cfg.AgentExecutionMode == config.ExecutionModeAsync && os.Getenv("VERCEL") == "1" {
-		logger.Warn("AGENT_EXECUTION_MODE=async is unsafe on Vercel serverless (no waitUntil); set AGENT_EXECUTION_MODE=sync for previews or deploy cmd/agent/main.go on Cloud Run (--no-cpu-throttling) / Fly.io / Railway")
+	if cfg.AgentExecutionMode == config.ExecutionModeAsync && cfg.AgentHoldStream {
+		logger.Info("serverless async stream-hold enabled; keeping 202 response stream open until background run finishes")
 	}
 
 	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -47,10 +47,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	writeTimeout := 30 * time.Second
-	if cfg.AgentExecutionMode == config.ExecutionModeSync {
-		writeTimeout = cfg.AgentRunTimeout + 15*time.Second
-	}
+	writeTimeout := cfg.AgentRunTimeout + 30*time.Second
 
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

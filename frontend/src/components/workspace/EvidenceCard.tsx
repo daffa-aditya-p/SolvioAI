@@ -4,7 +4,7 @@ import { solvioApi } from '../../api/client';
 import { ALLOWED_EVIDENCE_TYPES, isEvidenceMime, MAX_UPLOAD_BYTES } from '../../api/evidenceImage';
 import { SolvioApiError } from '../../api/errors';
 import { useAuth } from '../../context/AuthContext';
-import type { CaseDetail, EvidenceItem, EvidenceType } from '../../types/domain';
+import type { EvidenceItem, EvidenceType, WorkspaceCaseDetail } from '../../types/domain';
 import { formatBytes, formatDateTime } from '../../utils/format';
 import { ErrorBanner } from '../ErrorBanner';
 import { EvidenceTypeTag } from '../StatusBadge';
@@ -98,7 +98,7 @@ function PrivateEvidenceThumbnail({
 }
 
 interface EvidenceCardProps {
-  caseDetail: CaseDetail;
+  caseDetail: WorkspaceCaseDetail;
   onEvidenceUploaded: () => Promise<void> | void;
 }
 
@@ -267,8 +267,7 @@ export function EvidenceCard({ caseDetail, onEvidenceUploaded }: EvidenceCardPro
                 </div>
                 {ev.note && <p className="text-xs text-ink-muted">{ev.note}</p>}
                 <div className="text-[11px] tabular-nums text-ink-muted">
-                  {formatBytes(ev.sizeBytes)} • {ev.uploadedByEmail} •{' '}
-                  {formatDateTime(ev.uploadedAt)}
+                  {[formatBytes(ev.sizeBytes), ev.uploadedByEmail, formatDateTime(ev.uploadedAt)].filter(Boolean).join(' • ')}
                 </div>
               </div>
             </div>
