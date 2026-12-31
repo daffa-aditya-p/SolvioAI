@@ -73,51 +73,49 @@ export function ContextBomCard({ caseDetail }: { caseDetail: WorkspaceCaseDetail
           <h3 className="text-xs font-bold text-ink-muted">
             Compatible parts {orderItem.sku ? `(${orderItem.sku})` : ''}
           </h3>
-          <div className="mt-2 overflow-x-auto rounded-xl border border-border">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border bg-surface-muted text-ink-muted">
-                  <th className="px-3 py-2 font-semibold">Code</th>
-                  <th className="px-3 py-2 font-semibold">Part</th>
-                  <th className="px-3 py-2 font-semibold">Resolution path</th>
-                  <th className="px-3 py-2 font-semibold text-right">Qty per unit</th>
-                  <th className="px-3 py-2 font-semibold text-right">Total stock</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {orderItem.bomComponents.map((bom) => {
-                  const isAffected = caseDetail.component?.id === bom.id;
-                  return (
-                    <tr
-                      key={bom.id}
-                      className={isAffected ? 'bg-approve/10 font-semibold' : 'bg-surface'}
-                    >
-                      <td className="px-3 py-2 tabular-nums whitespace-nowrap text-ink">
+          <ul className="mt-2 divide-y divide-border overflow-hidden rounded-xl border border-border">
+            {orderItem.bomComponents.map((bom) => {
+              const isAffected = caseDetail.component?.id === bom.id;
+              const pathLabel =
+                bom.replaceability === 'TECHNICIAN_REQUIRED'
+                  ? 'Technician visit'
+                  : 'Shippable part';
+              return (
+                <li
+                  key={bom.id}
+                  className={`px-3 py-2.5 text-xs ${
+                    isAffected ? 'bg-approve/10' : 'bg-surface'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
                         {bom.code}
-                      </td>
-                      <td className="px-3 py-2 text-ink">
+                      </span>
+                      <span className={`text-ink ${isAffected ? 'font-bold' : 'font-semibold'}`}>
                         {bom.name}
-                        {isAffected && (
-                          <span className="ml-2 rounded border border-approve bg-surface px-1.5 py-0.5 text-[10px] font-bold text-approve">
-                            AFFECTED
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-ink-muted whitespace-nowrap">
-                        {bom.replaceability}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">
-                        {bom.quantityPerUnit}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink">
+                      </span>
+                      {isAffected && (
+                        <span className="inline-flex shrink-0 items-center rounded border border-approve bg-surface px-1.5 py-0.5 text-[10px] font-bold text-approve">
+                          AFFECTED
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
+                    <span>{pathLabel}</span>
+                    <span>Qty/unit: <strong className="font-semibold text-ink">{bom.quantityPerUnit}</strong></span>
+                    <span>
+                      Stock:{' '}
+                      <strong className="font-semibold text-ink">
                         {bom.warehouseStockTotal ?? 'Checked by KITO'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </strong>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </section>

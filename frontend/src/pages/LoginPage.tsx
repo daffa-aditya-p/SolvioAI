@@ -11,13 +11,12 @@ export function LoginPage() {
   const { user, login, sessionNotice, clearSessionNotice, checkingSession } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const returnTo = safeReturnTo(searchParams.get('next'));
-
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [mode, setMode] = useState<ApiMode>(getApiMode);
+  const returnTo = safeReturnTo(searchParams.get('next'), mode);
 
   if (checkingSession) return <main className="p-6" role="status">Verifying your session with Core…</main>;
 
@@ -100,7 +99,7 @@ export function LoginPage() {
                 setError(null);
                 clearSessionNotice();
               }}
-              className="mt-1.5 block min-h-[48px] w-full rounded-xl border border-border-strong bg-surface/80 px-3.5 py-2.5 shadow-inner"
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-border-strong bg-surface/80 px-3.5 py-2.5 shadow-inner"
             >
               <option value="mock">Demo data</option>
               <option value="live">Live API (Core)</option>
@@ -141,7 +140,7 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="work-primary w-full text-sm disabled:opacity-60"
+            className="work-primary w-full text-sm"
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>

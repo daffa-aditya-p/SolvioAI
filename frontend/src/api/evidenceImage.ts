@@ -38,3 +38,62 @@ export async function readStoredEvidenceImage(data: string, mime: string, size: 
     return null;
   }
 }
+
+export interface WebpCompressionOptions {
+  maxDimension?: number;
+  quality?: number;
+}
+
+export async function compressEvidenceToWebp(
+  file: File,
+  options: WebpCompressionOptions = {},
+): Promise<File> {
+  if (typeof document === 'undefined' || !isEvidenceMime(file.type)) {
+    return file;
+  }
+
+  const maxDimension = options.maxDimension ?? 1600;
+  const quality = options.quality ?? 0.82;
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    if (typeof createImageBitmap !== 'function') {
+      return file;
+    }
+    bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/webp', quality);
+    });
+
+    if (!blob || blob.type !== 'image/webp') {
+      return file;
+    }
+    if (file.type === 'image/webp' && blob.size >= file.size) {
+      return file;
+    }
+    if (blob.size >= file.size && file.size <= MAX_UPLOAD_BYTES) {
+      return file;
+    }
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'evidence';
+    return new File([blob], `${baseName}.webp`, {
+      type: 'image/webp',
+      lastModified: file.lastModified,
+    });
+  } catch {
+    return file;
+  } finally {
+    bitmap?.close();
+  }
+}

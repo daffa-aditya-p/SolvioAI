@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Search } from 'lucide-react';
 import { getApiMode, solvioApi } from '../api/client';
+import { SolvioApiError } from '../api/errors';
 import type { OrderDetailsView, OrderSearchRow } from '../api/viewModels';
 import { AppShell } from '../components/AppShell';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -25,14 +26,14 @@ export function CreateCasePage() {
   const [orderItemId, setOrderItemId] = useState('');
   const [caseType, setCaseType] = useState<CaseType>('MISSING_COMPONENT');
   const [componentId, setComponentId] = useState<string>('');
-  const [affectedQuantity, setAffectedQuantity] = useState<number>(1);
+  const [affectedQuantityInput, setAffectedQuantityInput] = useState<string>('1');
   const [description, setDescription] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [submissionUnconfirmed, setSubmissionUnconfirmed] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const searchSequence = useRef(0);
   const orderSequence = useRef(0);
-
   const runOrderSearch = useCallback(async (q: string) => {
     const sequence = ++searchSequence.current;
     setSubmittedOrderQuery(q.trim());
@@ -84,11 +85,25 @@ export function CreateCasePage() {
 
   const trimmedLen = description.trim().length;
   const isDescriptionValid = trimmedLen >= 5 && trimmedLen <= 2000;
+  const trimmedQty = affectedQuantityInput.trim();
+  const parsedQty = Number(trimmedQty);
+  const isQuantityValid =
+    trimmedQty !== '' && Number.isInteger(parsedQty) && parsedQty >= 1 && parsedQty <= 9999;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (loadingOrderDetail || submitting || !selectedOrder || !selectedItem || !isDescriptionValid) return;
+    if (
+      loadingOrderDetail ||
+      submitting ||
+      !selectedOrder ||
+      !selectedItem ||
+      !isQuantityValid ||
+      !isDescriptionValid
+    ) {
+      return;
+    }
     setError(null);
+    setSubmissionUnconfirmed(false);
     setSubmitting(true);
     try {
       const created = await solvioApi.createCase(session, {
@@ -96,12 +111,16 @@ export function CreateCasePage() {
         orderItemId: selectedItem.id,
         caseType,
         componentId: componentId || null,
-        affectedQuantity,
+        affectedQuantity: parsedQty,
         description,
       });
       navigate(`/cases/${created.id}`);
     } catch (err) {
-      if (!handleAuthError(err)) setError(err);
+      if (isLive && (err instanceof TypeError || (err instanceof SolvioApiError && err.status >= 500))) {
+        setSubmissionUnconfirmed(true);
+      } else if (!handleAuthError(err)) {
+        setError(err);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -198,7 +217,7 @@ export function CreateCasePage() {
                             </span>
                           </div>
                           <div className="mt-0.5 truncate text-xs text-ink-muted">
-                            {[ord.primaryProductName, `${ord.itemCount} item`, ord.city].filter(Boolean).join(' · ')}
+                            {[ord.primaryProductName, `${ord.itemCount} ${ord.itemCount === 1 ? 'item' : 'items'}`, ord.city].filter(Boolean).join(' · ')}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -282,7 +301,9 @@ export function CreateCasePage() {
                                 </td>
                                 <td className="px-3 py-2 text-ink">{bom.name}</td>
                                 <td className="px-3 py-2 text-ink-muted whitespace-nowrap">
-                                  {bom.replaceability}
+                                  {bom.replaceability === 'TECHNICIAN_REQUIRED'
+                                    ? 'Technician visit'
+                                    : 'Shippable part'}
                                 </td>
                                 <td className="px-3 py-2 text-right font-semibold tabular-nums text-ink">
                                   {bom.warehouseStockTotal ?? 'Unavailable'}
@@ -319,12 +340,13 @@ export function CreateCasePage() {
                   </label>
                   <select
                     id="case-order-item"
+                    disabled={submitting}
                     value={orderItemId}
                     onChange={(e) => {
                       setOrderItemId(e.target.value);
                       setComponentId('');
                     }}
-                    className="mt-1 block w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
+                    className="mt-1 w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
                   >
                     {selectedOrder.items.map((it) => (
                       <option key={it.id} value={it.id}>
@@ -343,9 +365,10 @@ export function CreateCasePage() {
                   </label>
                   <select
                     id="case-type"
+                    disabled={submitting}
                     value={caseType}
                     onChange={(e) => setCaseType(e.target.value as CaseType)}
-                    className="mt-1 block w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
+                    className="mt-1 w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
                   >
                     <option value="MISSING_COMPONENT">Missing part</option>
                     <option value="DAMAGED_COMPONENT">Damaged part</option>
@@ -361,9 +384,10 @@ export function CreateCasePage() {
                   </label>
                   <select
                     id="case-component"
+                    disabled={submitting}
                     value={componentId}
                     onChange={(e) => setComponentId(e.target.value)}
-                    className="mt-1 block w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
+                    className="mt-1 w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
                   >
                     <option value="">
                       Let KITO identify the part
@@ -384,17 +408,28 @@ export function CreateCasePage() {
                     htmlFor="case-qty"
                     className="block text-xs font-semibold text-ink"
                   >
-                    Affected quantity (min. 1) <span className="text-red-700">*</span>
+                    Affected quantity (1–9,999) <span className="text-red-700">*</span>
                   </label>
                   <input
                     id="case-qty"
+                    disabled={submitting}
                     type="number"
                     min={1}
+                    max={9999}
+                    step={1}
                     required
-                    value={affectedQuantity}
-                    onChange={(e) => setAffectedQuantity(Math.max(1, Number(e.target.value) || 1))}
-                    className="mt-1 block w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-sm tabular-nums text-ink"
+                    aria-invalid={!isQuantityValid}
+                    value={affectedQuantityInput}
+                    onChange={(e) => setAffectedQuantityInput(e.target.value)}
+                    className={`mt-1 block w-full min-h-[44px] rounded border bg-surface px-3 py-2 text-sm tabular-nums text-ink ${
+                      isQuantityValid ? 'border-border-strong' : 'border-red-600'
+                    }`}
                   />
+                  {!isQuantityValid && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+                      Enter a whole number between 1 and 9,999.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -416,6 +451,7 @@ export function CreateCasePage() {
                   </div>
                   <textarea
                     id="case-description"
+                    disabled={submitting}
                     rows={5}
                     required
                     minLength={5}
@@ -427,11 +463,17 @@ export function CreateCasePage() {
                   />
                 </div>
 
+                {submissionUnconfirmed && (
+                  <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                    We couldn’t confirm whether the case was saved. Retry with the same details in this tab,
+                    or check the <Link to="/cases" className="font-semibold underline">case queue</Link> before changing the report.
+                  </p>
+                )}
                 <div className="pt-2">
                   <button
                     type="submit"
-                    disabled={submitting || !selectedItem || !isDescriptionValid}
-                    className="work-primary w-full text-sm disabled:opacity-55"
+                    disabled={submitting || !selectedItem || !isQuantityValid || !isDescriptionValid}
+                    className="work-primary w-full text-sm"
                   >
                     {submitting ? 'Saving…' : 'Create case'}
                   </button>

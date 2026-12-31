@@ -1,4 +1,5 @@
 import { coreApi } from './core';
+import { submitLiveCase } from './caseSubmission';
 import { SolvioApiError } from './errors';
 import { mockEngine } from './mockEngine';
 import {
@@ -83,9 +84,17 @@ export const solvioApi = {
     return toCasePage(await coreApi.listCases(requireSession(session), query));
   },
 
-  async createCase(session: AuthSession | null, input: CreateCaseInput) {
+  async createCase(
+    session: AuthSession | null,
+    input: CreateCaseInput,
+    options?: { idempotencyKey?: string },
+  ) {
     if (getApiMode() === 'mock') return mockEngine.createCase(session, input);
-    return coreApi.createCase(requireSession(session), input);
+    const activeSession = requireSession(session);
+    if (options?.idempotencyKey) return coreApi.createCase(activeSession, input, options);
+    return submitLiveCase(activeSession.user.id, input, (idempotencyKey) =>
+      coreApi.createCase(activeSession, input, { idempotencyKey }),
+    );
   },
 
   async getLiveCase(session: AuthSession | null, caseId: string, signal?: AbortSignal) {

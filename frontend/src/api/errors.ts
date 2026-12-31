@@ -55,6 +55,10 @@ const ERROR_GUIDANCE_MAP: Partial<Record<ApiErrorCode, ErrorRecoveryGuidance>> &
     recoveryActionLabel: 'Refresh investigation status',
     requiresCaseRefresh: true,
   },
+  IDEMPOTENCY_KEY_CONFLICT: {
+    title: 'Report details have changed',
+    description: 'Check the case queue for the original report before submitting a new case.',
+  },
   CASE_INVALID_STATE: {
     title: 'Action not allowed in the current case status',
     description: 'Another user or process changed the case status. Refresh the case to see the latest status.',
@@ -105,13 +109,33 @@ const ERROR_GUIDANCE_MAP: Partial<Record<ApiErrorCode, ErrorRecoveryGuidance>> &
 export function getErrorGuidance(error: unknown): ErrorRecoveryGuidance & {
   code: ApiErrorCode;
   serverMessage?: string;
+  details?: string[];
 } {
   if (error instanceof SolvioApiError) {
     const base = ERROR_GUIDANCE_MAP[error.code] ?? ERROR_GUIDANCE_MAP.INTERNAL_ERROR;
+    const isInvalidCredentials =
+      error.code === 'UNAUTHENTICATED' &&
+      /(invalid|incorrect) email or password/i.test(error.message);
+    const details = Array.isArray(error.details)
+      ? error.details
+          .map((d) => (d && typeof d.message === 'string' ? d.message : ''))
+          .filter(Boolean)
+      : undefined;
+
+    if (isInvalidCredentials) {
+      return {
+        title: 'Sign-in failed',
+        description: 'Check your email address and password, then try again.',
+        code: error.code,
+        serverMessage: error.message,
+      };
+    }
+
     return {
       ...base,
       code: error.code,
       serverMessage: error.message,
+      ...(details && details.length > 0 ? { details } : {}),
     };
   }
   return {

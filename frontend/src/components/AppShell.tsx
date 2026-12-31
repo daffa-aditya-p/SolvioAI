@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useMatch, useNavigate } from 'react-router-dom';
 import { FolderKanban, LogOut, Menu, PlusCircle, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { getApiMode, setApiMode, type ApiMode } from '../api/client';
-import { mockEngine, type MockSimulationFlags } from '../api/mockEngine';
+import { MOCK_SIM_CHANGED_EVENT, mockEngine, type MockSimulationFlags } from '../api/mockEngine';
 import { useAuth } from '../context/AuthContext';
 import type { ApiErrorCode } from '../types/domain';
 
@@ -19,6 +19,7 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
   const queueCurrent = queueMatch ? 'page' : caseMatch && caseMatch.params.caseId !== 'new' ? 'location' : undefined;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [simPanelOpen, setSimPanelOpen] = useState(false);
   const apiMode = getApiMode();
   const [simFlags, setSimFlags] = useState<MockSimulationFlags>(() =>
@@ -27,6 +28,22 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
 
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const simTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const syncFlags = () => setSimFlags(mockEngine.getSimulationFlags());
+    window.addEventListener(MOCK_SIM_CHANGED_EVENT, syncFlags);
+    window.addEventListener('storage', syncFlags);
+    return () => {
+      window.removeEventListener(MOCK_SIM_CHANGED_EVENT, syncFlags);
+      window.removeEventListener('storage', syncFlags);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (simPanelOpen) {
+      setSimFlags(mockEngine.getSimulationFlags());
+    }
+  }, [simPanelOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -52,13 +69,25 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
     navigate('/login', { replace: true });
   };
 
-  const updateSimFlag = (patch: Partial<MockSimulationFlags>) => {
-    const next = mockEngine.setSimulationFlags(patch);
-    setSimFlags(next);
+  const updateSimFlag = async (patch: Partial<MockSimulationFlags>) => {
+    setSettingsError(null);
+    setSimFlags((current) => ({ ...current, ...patch }));
+    try {
+      await mockEngine.setSimulationFlags(patch);
+    } catch {
+      setSimFlags(mockEngine.getSimulationFlags());
+      setSettingsError('Could not save demo settings. Check browser storage and try again.');
+    }
   };
 
-  const handleResetDemo = () => {
-    mockEngine.resetDemoData();
+  const handleResetDemo = async () => {
+    setSettingsError(null);
+    try {
+      await mockEngine.resetDemoData();
+    } catch {
+      setSettingsError('Could not reset demo data. Check browser storage and try again.');
+      return;
+    }
     setSimFlags(mockEngine.getSimulationFlags());
     setSimPanelOpen(false);
     if (onDataReset) {
@@ -117,7 +146,7 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
               <button
                 ref={simTriggerRef}
                 type="button"
-                aria-label={apiMode === 'mock' ? 'Demo settings' : 'Live API settings'}
+                aria-label={apiMode === 'mock' ? 'Demo data settings' : 'Live API settings'}
                 aria-expanded={simPanelOpen}
                 onClick={() => {
                   setMobileMenuOpen(false);
@@ -132,11 +161,17 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
               </button>
 
               {simPanelOpen && (
-                <div
-                  role="region"
-                  aria-label="API and simulation settings"
-                  className="work-disclosure fixed inset-x-4 top-18 z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-md border border-border-strong bg-surface p-4 text-ink shadow-lg sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80 lg:top-auto lg:right-auto lg:bottom-0 lg:left-full lg:ml-3"
-                >
+                <>
+                  <div
+                    aria-hidden="true"
+                    onClick={() => setSimPanelOpen(false)}
+                    className="fixed inset-0 z-30 bg-brand-walnut/25 backdrop-blur-[1px]"
+                  />
+                  <div
+                    role="region"
+                    aria-label="API and simulation settings"
+                    className="work-disclosure fixed inset-x-4 top-18 z-40 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-md border border-border-strong bg-surface p-4 text-ink shadow-2xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80 lg:top-auto lg:right-auto lg:bottom-0 lg:left-full lg:ml-3"
+                  >
                   <div className="flex items-center justify-between border-b border-border pb-2.5">
                     <h2 className="text-sm font-bold text-ink">
                       API and simulation
@@ -155,6 +190,7 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
                   </div>
 
                   <div className="mt-3 space-y-3 text-xs">
+                    {settingsError && <p role="alert" className="text-red-800">{settingsError}</p>}
                     <div>
                       <span className="block font-semibold text-ink mb-1.5">
                         Data source
@@ -268,6 +304,7 @@ export function AppShell({ children, onDataReset }: AppShellProps) {
                     )}
                   </div>
                 </div>
+                </>
               )}
             </div>
 

@@ -11,7 +11,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { RateLimit, RateLimitGuard } from '../../common/guards/rate-limit.guard.js';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import type { AuthUser } from '../../common/decorators/current-user.decorator.js';
@@ -29,8 +29,8 @@ export class AgentRunsController {
 
   @Post('api/v1/cases/:caseId/agent-runs')
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ limit: 5, ttlMs: 60_000 })
   @Roles(UserRole.CUSTOMER_SERVICE, UserRole.SUPERVISOR)
   async startRun(
     @Param('caseId', new ParseUUIDPipe()) caseId: string,

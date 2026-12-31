@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -29,8 +30,12 @@ export class CasesController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async createCase(@Body() dto: CreateCaseDto, @CurrentUser() user: AuthUser) {
-    return this.casesService.createCase(dto, user.id);
+  async createCase(
+    @Body() dto: CreateCaseDto,
+    @CurrentUser() user: AuthUser,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.casesService.createCase(dto, user.id, idempotencyKey);
   }
 
   @Get(':caseId')

@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, Upload, X } from 'lucide-react';
 import { solvioApi } from '../../api/client';
-import { ALLOWED_EVIDENCE_TYPES, isEvidenceMime, MAX_UPLOAD_BYTES } from '../../api/evidenceImage';
+import {
+  ALLOWED_EVIDENCE_TYPES,
+  compressEvidenceToWebp,
+  isEvidenceMime,
+  MAX_UPLOAD_BYTES,
+} from '../../api/evidenceImage';
 import { SolvioApiError } from '../../api/errors';
 import { useAuth } from '../../context/AuthContext';
 import type { EvidenceItem, EvidenceType, WorkspaceCaseDetail } from '../../types/domain';
@@ -9,11 +14,11 @@ import { formatBytes, formatDateTime } from '../../utils/format';
 import { ErrorBanner } from '../ErrorBanner';
 import { EvidenceTypeTag } from '../StatusBadge';
 
-const EVIDENCE_TYPES: EvidenceType[] = [
-  'DAMAGE_PHOTO',
-  'COMPONENT_PHOTO',
-  'ORDER_LABEL',
-  'OTHER',
+const EVIDENCE_TYPE_OPTIONS: { value: EvidenceType; label: string }[] = [
+  { value: 'DAMAGE_PHOTO', label: 'Damage photo' },
+  { value: 'COMPONENT_PHOTO', label: 'Component photo' },
+  { value: 'ORDER_LABEL', label: 'Order label' },
+  { value: 'OTHER', label: 'Other' },
 ];
 
 function PrivateEvidenceThumbnail({
@@ -177,10 +182,11 @@ export function EvidenceCard({ caseDetail, onEvidenceUploaded }: EvidenceCardPro
     setUploadError(null);
     setUploading(true);
     try {
+      const optimizedFile = await compressEvidenceToWebp(selectedFile);
       await solvioApi.uploadEvidence(
         session,
         caseDetail.id,
-        selectedFile,
+        optimizedFile,
         evidenceType,
         note
       );
@@ -295,11 +301,11 @@ export function EvidenceCard({ caseDetail, onEvidenceUploaded }: EvidenceCardPro
                 required
                 value={evidenceType}
                 onChange={(e) => setEvidenceType(e.target.value as EvidenceType)}
-                className="mt-1 block w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-xs font-medium text-ink"
+                className="mt-1 w-full min-h-[44px] rounded border border-border-strong bg-surface px-3 py-2 text-xs font-medium text-ink"
               >
-                {EVIDENCE_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {EVIDENCE_TYPE_OPTIONS.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -310,7 +316,7 @@ export function EvidenceCard({ caseDetail, onEvidenceUploaded }: EvidenceCardPro
                 htmlFor="evidence-file-input"
                 className="block text-xs font-semibold text-ink-muted"
               >
-                Image file (JPEG, PNG, or WebP; max 10 MB)
+                Image file (JPEG, PNG, or WebP; auto-compressed to WebP, max 10 MB)
               </label>
               <input
                 ref={fileInputRef}

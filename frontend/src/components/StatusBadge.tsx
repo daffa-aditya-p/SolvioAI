@@ -123,10 +123,17 @@ export function CaseTypeTag({ caseType }: { caseType: CaseType }) {
   );
 }
 
+const EVIDENCE_TYPE_LABEL: Record<EvidenceType, string> = {
+  DAMAGE_PHOTO: 'Damage photo',
+  COMPONENT_PHOTO: 'Component photo',
+  ORDER_LABEL: 'Order label',
+  OTHER: 'Other',
+};
+
 export function EvidenceTypeTag({ evidenceType }: { evidenceType: EvidenceType }) {
   return (
     <span className="inline-flex items-center rounded border border-border bg-surface px-2 py-0.5 text-xs font-medium text-ink-muted">
-      {evidenceType}
+      {EVIDENCE_TYPE_LABEL[evidenceType] ?? evidenceType}
     </span>
   );
 }

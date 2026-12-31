@@ -84,8 +84,18 @@ export function createCoreApi(baseUrl: string, fetcher?: typeof fetch) {
         headers: bearer(session), params: { path: { caseId } }, signal,
       }));
     },
-    createCase(session: CoreAuth, body: Schemas['CreateCaseRequest']) {
-      return unpack(api.POST('/api/v1/cases', { headers: bearer(session), body }));
+    createCase(
+      session: CoreAuth,
+      body: Schemas['CreateCaseRequest'],
+      options?: { idempotencyKey?: string },
+    ) {
+      return unpack(api.POST('/api/v1/cases', {
+        headers: {
+          ...bearer(session),
+          ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
+        },
+        body,
+      }));
     },
     async closeCase(session: CoreAuth, caseId: string, signal?: AbortSignal) {
       requireUuid(caseId, 'case');

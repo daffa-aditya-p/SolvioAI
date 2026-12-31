@@ -121,8 +121,11 @@ export class CasesService {
     };
   }
 
-  async createCase(dto: CreateCaseDto, actorUserId: string) {
-    const order = await this.prisma.order.findUnique({
+  private async validateCaseOrder(
+    tx: Prisma.TransactionClient,
+    dto: CreateCaseDto,
+  ) {
+    const order = await tx.order.findUnique({
       where: { id: dto.orderId },
       select: { id: true, orderNumber: true },
     });
@@ -130,7 +133,7 @@ export class CasesService {
       throw AppException.notFound('Order not found');
     }
 
-    const orderItem = await this.prisma.orderItem.findUnique({
+    const orderItem = await tx.orderItem.findUnique({
       where: { id: dto.orderItemId },
       include: {
         product: {
@@ -148,9 +151,10 @@ export class CasesService {
       );
     }
 
-    if (dto.componentId) {
+    const componentId = dto.componentId?.toLowerCase();
+    if (componentId) {
       const bomEntry = orderItem.product.productComponents.find(
-        (pc) => pc.componentId === dto.componentId,
+        (pc) => pc.componentId === componentId,
       );
       if (!bomEntry || !bomEntry.component.isActive) {
         throw AppException.businessRule(
@@ -172,8 +176,69 @@ export class CasesService {
         `Affected quantity (${dto.affectedQuantity}) exceeds ordered product quantity (${orderItem.quantity})`,
       );
     }
+  }
+
+  async createCase(
+    dto: CreateCaseDto,
+    actorUserId: string,
+    idempotencyKey?: string,
+  ) {
+    const normalizedIdempotencyKey = idempotencyKey?.trim();
+    if (
+      idempotencyKey !== undefined &&
+      (!normalizedIdempotencyKey || normalizedIdempotencyKey.length > 128)
+    ) {
+      throw AppException.validation(
+        'Idempotency-Key must contain 1 to 128 characters.',
+      );
+    }
 
     const created = await this.prisma.$transaction(async (tx) => {
+      if (normalizedIdempotencyKey) {
+        const lockKey = `case-create:${actorUserId}:${normalizedIdempotencyKey}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+        const existingLog = await tx.auditLog.findFirst({
+          where: {
+            action: 'CASE_CREATED',
+            entityType: 'Case',
+            actorUserId,
+            metadata: {
+              path: ['idempotencyKey'],
+              equals: normalizedIdempotencyKey,
+            },
+          },
+          select: { entityId: true },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        if (existingLog) {
+          const existingCase = await tx.case.findUnique({
+            where: { id: existingLog.entityId },
+            include: CASE_DETAIL_INCLUDE,
+          });
+          // Compare the immutable creation fields, even for keys recorded before
+          // payload checking was introduced. Later status changes are irrelevant.
+          if (
+            !existingCase ||
+            existingCase.createdByUserId !== actorUserId ||
+            existingCase.orderId !== dto.orderId.toLowerCase() ||
+            existingCase.orderItemId !== dto.orderItemId.toLowerCase() ||
+            existingCase.componentId !== (dto.componentId?.toLowerCase() ?? null) ||
+            existingCase.caseType !== dto.caseType ||
+            existingCase.affectedQuantity !== dto.affectedQuantity ||
+            existingCase.description !== dto.description
+          ) {
+            throw AppException.conflict(
+              ErrorCode.IDEMPOTENCY_KEY_CONFLICT,
+              'This submission was already used for a different case report.',
+            );
+          }
+          return existingCase;
+        }
+      }
+
+      await this.validateCaseOrder(tx, dto);
       const newCase = await tx.case.create({
         data: {
           caseNumber: this.generateCaseNumber(),
@@ -203,6 +268,9 @@ export class CasesService {
             orderItemId: newCase.orderItemId,
             componentId: newCase.componentId,
             affectedQuantity: newCase.affectedQuantity,
+            ...(normalizedIdempotencyKey
+              ? { idempotencyKey: normalizedIdempotencyKey }
+              : {}),
           },
         },
         tx,

@@ -92,6 +92,10 @@
     border-radius: .65rem;
     transition: border-color 200ms var(--work-ease), box-shadow 200ms var(--work-ease), background-color 200ms var(--work-ease);
   }
+  select {
+    max-width: 100%;
+    min-width: 0;
+  }
   input:not([type="checkbox"]):not([type="radio"]):focus,
   select:focus,
   textarea:focus {
@@ -310,10 +314,22 @@
     background: linear-gradient(160deg, #a94735, var(--color-accent) 55%, #843326);
     box-shadow: 0 10px 20px -12px rgb(123 47 36 / .75), inset 0 1px rgb(255 255 255 / .18);
   }
+  .work-primary:disabled {
+    background: #8c483d;
+    color: #fffaf1;
+    opacity: .85;
+    box-shadow: none;
+  }
   .work-primary:not(:disabled):hover { background: var(--color-accent-hover); transform: translateY(-2px); }
   .work-approve {
     background: linear-gradient(160deg, #5d7439, var(--color-approve) 58%, #3d5024);
     box-shadow: 0 10px 20px -12px rgb(61 80 36 / .8), inset 0 1px rgb(255 255 255 / .18);
+  }
+  .work-approve:disabled {
+    background: #5c6d45;
+    color: #fffaf1;
+    opacity: .85;
+    box-shadow: none;
   }
   .work-approve:not(:disabled):hover { background: var(--color-approve-hover); transform: translateY(-2px); }
   .work-primary:not(:disabled):active,
@@ -404,6 +420,7 @@
     display: flex;
     gap: .25rem;
     overflow-x: auto;
+    scroll-padding-inline: .75rem;
     padding: .35rem;
     background: rgb(255 250 241 / .92);
     backdrop-filter: blur(10px);
@@ -415,11 +432,18 @@
   .work-section-nav::-webkit-scrollbar { display: none; }
   .work-section-nav a {
     flex: none;
-    padding: .55rem .95rem;
+    padding: .4rem .58rem;
     border-radius: 999px;
-    font-size: .8rem;
+    font-size: .72rem;
     font-weight: 700;
+    white-space: nowrap;
     color: var(--color-ink-muted);
+  }
+  @media (min-width: 40rem) {
+    .work-section-nav a {
+      padding: .55rem .95rem;
+      font-size: .8rem;
+    }
   }
   .work-section-nav a:hover { background: var(--work-tint); color: var(--color-ink); }
   @media (min-width: 64rem) {
@@ -454,7 +478,7 @@
 }
 
 @keyframes work-enter {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: .01; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 

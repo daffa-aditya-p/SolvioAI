@@ -10,6 +10,25 @@ const CATEGORY_LABEL: Record<TimelineCategory, string> = {
   ACTION_EVENT: 'Fulfilment',
 };
 
+const AUDIT_TITLE_MAP: Record<string, string> = {
+  'CASE_CREATED on Case': 'Case opened',
+  'EVIDENCE_UPLOADED on CaseEvidence': 'Evidence uploaded',
+  'CASE_REOPENED_AFTER_EVIDENCE on Case': 'Case reopened after evidence upload',
+  'AGENT_RUN_STARTED on AgentRun': 'KITO investigation started',
+  'PROPOSAL_APPROVED on ResolutionProposal': 'Proposal approved by Supervisor',
+  'PROPOSAL_REJECTED on ResolutionProposal': 'Proposal rejected by Supervisor',
+  'ACTION_COMPLETED on ResolutionAction': 'Resolution fulfilment completed',
+  'CASE_CLOSED on Case': 'Case closed',
+};
+
+function formatTimelineTitle(raw: string): string {
+  if (AUDIT_TITLE_MAP[raw]) return AUDIT_TITLE_MAP[raw];
+  const match = /^([A-Z0-9_]+)\s+on\s+[A-Za-z]+$/.exec(raw.trim());
+  if (!match) return raw;
+  const words = match[1].toLowerCase().split('_');
+  return words.map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
 export function ActivityTimeline({ events }: { events: TimelineEvent[] }) {
   const [filter, setFilter] = useState<'ALL' | 'AGENT' | 'DECISION'>('ALL');
 
@@ -43,7 +62,7 @@ export function ActivityTimeline({ events }: { events: TimelineEvent[] }) {
             Case history
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            {events.length} activities · Oldest to newest
+            {events.length} {events.length === 1 ? 'activity' : 'activities'} · Oldest to newest
           </p>
         </div>
 
@@ -92,7 +111,7 @@ export function ActivityTimeline({ events }: { events: TimelineEvent[] }) {
                   {formatDateTime(evt.occurredAt)}
                 </time>
               </div>
-              <div className="mt-1 text-sm font-semibold text-ink">{evt.title}</div>
+              <div className="mt-1 text-sm font-semibold text-ink">{formatTimelineTitle(evt.title)}</div>
               {evt.detail && (
                 <p className="mt-1 leading-relaxed text-ink-muted">{evt.detail}</p>
               )}

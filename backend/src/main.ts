@@ -2,7 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { SwaggerModule } from '@nestjs/swagger';
-import helmet from 'helmet';
+import * as helmetModule from 'helmet';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -15,6 +15,11 @@ async function bootstrap() {
   app.enableShutdownHooks();
   const config = app.get(ConfigService);
 
+  const helmet = (
+    typeof helmetModule === 'function'
+      ? helmetModule
+      : (helmetModule as { default?: unknown }).default
+  ) as () => (req: unknown, res: unknown, next: (err?: unknown) => void) => void;
   app.use(helmet());
 
   app.enableCors({

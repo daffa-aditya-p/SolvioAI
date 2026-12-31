@@ -454,7 +454,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "FORBIDDEN_ROLE" | "NOT_FOUND" | "CONFLICT" | "CASE_INVALID_STATE" | "ACTIVE_RUN_EXISTS" | "PROPOSAL_STALE" | "PROPOSAL_ALREADY_DECIDED" | "DUPLICATE_APPROVAL" | "INSUFFICIENT_STOCK" | "SLOT_UNAVAILABLE" | "ACTION_INVALID_STATE" | "UPLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA" | "RATE_LIMITED" | "AGENT_DISPATCH_FAILED" | "INTERNAL_ERROR" | "INVALID_SERVICE_KEY" | "CASE_NOT_INVESTIGATING" | "RUN_NOT_RUNNING" | "PROPOSAL_ALREADY_EXISTS" | "INVALID_STATE_TRANSITION" | "INVALID_COMPONENT" | "WARRANTY_INELIGIBLE" | "EVIDENCE_REQUIRED" | "INVALID_EVIDENCE_REF" | "EVENT_ID_CONFLICT";
+            code: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "TOKEN_EXPIRED" | "FORBIDDEN_ROLE" | "NOT_FOUND" | "CONFLICT" | "CASE_INVALID_STATE" | "ACTIVE_RUN_EXISTS" | "PROPOSAL_STALE" | "PROPOSAL_ALREADY_DECIDED" | "DUPLICATE_APPROVAL" | "INSUFFICIENT_STOCK" | "SLOT_UNAVAILABLE" | "ACTION_INVALID_STATE" | "UPLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA" | "RATE_LIMITED" | "AGENT_DISPATCH_FAILED" | "INTERNAL_ERROR" | "INVALID_SERVICE_KEY" | "CASE_NOT_INVESTIGATING" | "RUN_NOT_RUNNING" | "PROPOSAL_ALREADY_EXISTS" | "INVALID_STATE_TRANSITION" | "INVALID_COMPONENT" | "WARRANTY_INELIGIBLE" | "EVIDENCE_REQUIRED" | "INVALID_EVIDENCE_REF" | "EVENT_ID_CONFLICT" | "IDEMPOTENCY_KEY_CONFLICT";
             message: string;
             details?: {
                 [key: string]: unknown;
@@ -1209,7 +1209,10 @@ export interface operations {
     createCase: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Reuse for retries of the same report by the same authenticated user. A successful retry returns the original case. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1231,6 +1234,15 @@ export interface operations {
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+            /** @description IDEMPOTENCY_KEY_CONFLICT: this key was used for another report by the same user. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             422: components["responses"]["BusinessRuleViolation"];
         };
     };

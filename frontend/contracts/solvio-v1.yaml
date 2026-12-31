@@ -157,6 +157,15 @@ paths:
       tags:
       - Cases
       operationId: createCase
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Reuse for retries of the same report by the same authenticated user. A successful retry returns the original case.
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
       requestBody:
         required: true
         content:
@@ -176,6 +185,12 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: 'IDEMPOTENCY_KEY_CONFLICT: this key was used for another report by the same user.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           $ref: '#/components/responses/BusinessRuleViolation'
   /api/v1/cases/{caseId}:
@@ -1078,6 +1093,7 @@ components:
           - EVIDENCE_REQUIRED
           - INVALID_EVIDENCE_REF
           - EVENT_ID_CONFLICT
+          - IDEMPOTENCY_KEY_CONFLICT
         message:
           type: string
         details:

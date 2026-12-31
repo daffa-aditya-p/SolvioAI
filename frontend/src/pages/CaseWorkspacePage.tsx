@@ -41,13 +41,15 @@ export function CaseWorkspacePage() {
 
   const pollTimerRef = useRef<number | null>(null);
 
-  const fetchDetail = useCallback(async () => {
+  const fetchDetail = useCallback(async (options?: { preserveError?: boolean }) => {
     if (!caseId) return;
     try {
       const detail = await solvioApi.getCaseDetail(session, caseId);
       setCaseDetail(detail);
       setPolledRun(detail.activeRun ?? detail.latestRun);
-      setError(null);
+      if (!options?.preserveError) {
+        setError(null);
+      }
     } catch (err) {
       if (!handleAuthError(err)) {
         setError(err);
@@ -116,7 +118,7 @@ export function CaseWorkspacePage() {
     } catch (err) {
       if (!handleAuthError(err)) {
         setError(err);
-        await fetchDetail();
+        await fetchDetail({ preserveError: true });
       }
     } finally {
       setStartingRun(false);
@@ -194,7 +196,7 @@ export function CaseWorkspacePage() {
         </div>
       ) : (
         <div className="space-y-5">
-          <header id="ringkasan" key={caseDetail.id} className="work-record work-entry">
+          <header id="ringkasan" className="work-record">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 space-y-3">
                 <Link
@@ -271,15 +273,34 @@ export function CaseWorkspacePage() {
           {error != null && (
             <ErrorBanner
               error={error}
-              onRetryOrRefresh={() => void fetchDetail()}
+              onRetryOrRefresh={() => {
+                if (
+                  error instanceof Error &&
+                  'code' in error &&
+                  (error as { code?: string }).code === 'AGENT_DISPATCH_FAILED'
+                ) {
+                  void handleStartInvestigation();
+                } else {
+                  void fetchDetail();
+                }
+              }}
               onDismiss={() => setError(null)}
             />
           )}
 
-          <nav className="work-section-nav" aria-label="Case sections">
+          <nav
+            className="work-section-nav"
+            aria-label="Case sections"
+            onFocus={(event) => {
+              const target = event.target as HTMLElement | null;
+              if (target && target.tagName === 'A') {
+                target.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+              }
+            }}
+          >
             <a href="#ringkasan">Overview</a>
-            <a href="#konteks">Context &amp; evidence</a>
-            <a href="#investigasi">KITO investigation</a>
+            <a href="#konteks">Context<span className="hidden sm:inline"> &amp; evidence</span></a>
+            <a href="#investigasi">KITO<span className="hidden sm:inline"> investigation</span></a>
             <a href="#proposal">Proposal</a>
             <a href="#riwayat">History</a>
           </nav>

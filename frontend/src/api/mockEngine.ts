@@ -34,11 +34,10 @@ export interface MockSimulationFlags {
 }
 
 interface MockDatabase {
+  generation: string;
   cases: CaseDetail[];
   simulation: MockSimulationFlags;
 }
-
-const memoryEvidenceBlobs = new Map<string, Blob>();
 
 function buildSvgEvidenceBlob(title: string, subtitle: string, accent: string): Blob {
   const safeTitle = title.replace(/[<>&"]/g, '');
@@ -66,6 +65,7 @@ function loadDb(): MockDatabase {
       const parsed = JSON.parse(raw) as MockDatabase;
       if (Array.isArray(parsed.cases)) {
         return {
+          generation: parsed.generation ?? 'seed',
           cases: parsed.cases,
           simulation: parsed.simulation ?? {
             forceNextApproveStale: false,
@@ -78,7 +78,12 @@ function loadDb(): MockDatabase {
   } catch {
     // Fallback to fresh seed
   }
-  const fresh: MockDatabase = {
+  return freshDemoDatabase('seed');
+}
+
+function freshDemoDatabase(generation: string): MockDatabase {
+  return {
+    generation,
     cases: createSeedCases(),
     simulation: {
       forceNextApproveStale: false,
@@ -86,16 +91,46 @@ function loadDb(): MockDatabase {
       forceNextOutcome: 'AUTO',
     },
   };
-  saveDb(fresh);
-  return fresh;
+}
+
+export const MOCK_SIM_CHANGED_EVENT = 'solvio-mock-sim-changed';
+
+function clearDemoPhotos(storage: Storage) {
+  for (let i = storage.length - 1; i >= 0; i -= 1) {
+    const key = storage.key(i);
+    if (key?.startsWith(EVIDENCE_BLOB_PREFIX)) storage.removeItem(key);
+  }
 }
 
 function saveDb(db: MockDatabase): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
   } catch {
-    // Ignore storage quota errors in restricted mode
+    throw new Error('Demo storage is full or unavailable. Free up browser storage and try again.');
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MOCK_SIM_CHANGED_EVENT));
+  }
+}
+
+// All tabs share one snapshot. Only hold the lock for the synchronous
+// read-modify-write, never while waiting for a file or simulated network delay.
+async function withDemoLock<T>(write: () => T): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    // Reject through a promise so runtimes release the lock even on sync errors.
+    return navigator.locks.request(STORAGE_KEY, async () => write());
+  }
+  return write();
+}
+
+function demoMutation<Args extends unknown[], Result>(
+  latency: number,
+  write: (...args: Args) => Result,
+) {
+  return async (...args: Args) => {
+    if (latency) await delay(latency);
+    return withDemoLock(() => write(...args));
+  };
 }
 
 function delay(ms = 220): Promise<void> {
@@ -169,22 +204,18 @@ export const mockEngine = {
     return loadDb().simulation;
   },
 
-  setSimulationFlags(patch: Partial<MockSimulationFlags>): MockSimulationFlags {
+  setSimulationFlags: demoMutation(0, (patch: Partial<MockSimulationFlags>): MockSimulationFlags => {
     const db = loadDb();
     db.simulation = { ...db.simulation, ...patch };
     saveDb(db);
     return db.simulation;
-  },
+  }),
 
-  resetDemoData(): void {
-    localStorage.removeItem(STORAGE_KEY);
-    memoryEvidenceBlobs.clear();
-    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
-      const key = sessionStorage.key(i);
-      if (key?.startsWith(EVIDENCE_BLOB_PREFIX)) sessionStorage.removeItem(key);
-    }
-    loadDb();
-  },
+  resetDemoData: demoMutation(0, () => {
+    saveDb(freshDemoDatabase(makeId('reset')));
+    clearDemoPhotos(localStorage);
+    clearDemoPhotos(sessionStorage);
+  }),
 
   async login(email: string, password: string): Promise<AuthSession> {
     await delay(260);
@@ -293,9 +324,8 @@ export const mockEngine = {
     };
   },
 
-  async createCase(session: AuthSession | null, input: CreateCaseInput): Promise<CaseDetail> {
+  createCase: demoMutation(250, (session: AuthSession | null, input: CreateCaseInput): CaseDetail => {
     const auth = requireAuth(session);
-    await delay(250);
 
     if (!input.orderId || !input.orderItemId) {
       throw new SolvioApiError(400, {
@@ -389,7 +419,7 @@ export const mockEngine = {
     db.cases.unshift(newCase);
     saveDb(db);
     return structuredClone(newCase);
-  },
+  }),
 
   async getCaseDetail(session: AuthSession | null, caseId: string): Promise<CaseDetail> {
     requireAuth(session);
@@ -412,81 +442,103 @@ export const mockEngine = {
     evidenceType: EvidenceType,
     note: string
   ): Promise<EvidenceItem> {
-    const auth = requireAuth(session);
+    requireAuth(session);
+    const generation = loadDb().generation;
     await delay(280);
     await validateEvidenceImage(file);
-
-    const db = loadDb();
-    const target = db.cases.find((c) => c.id === caseId);
-    if (!target) {
-      throw new SolvioApiError(404, {
-        code: 'NOT_FOUND',
-        message: 'Case not found.',
-      });
-    }
-    if (target.status === 'CLOSED') {
-      throw new SolvioApiError(409, { code: 'CASE_INVALID_STATE', message: 'You cannot add evidence to a closed case.' });
-    }
-
-    const evId = makeId('ev');
-    const timestamp = nowIso();
-    const item: EvidenceItem = {
-      id: evId,
-      caseId,
-      evidenceType,
-      fileName: file.name,
-      mimeType: file.type as EvidenceItem['mimeType'],
-      sizeBytes: file.size,
-      note: note.trim() || null,
-      uploadedByEmail: auth.user.email,
-      uploadedAt: timestamp,
-    };
-
-    memoryEvidenceBlobs.set(evId, file);
-    try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          try {
-            sessionStorage.setItem(`${EVIDENCE_BLOB_PREFIX}${evId}`, reader.result);
-          } catch {
-            // Ignore quota issues
-          }
-        }
-      };
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = reader.onabort = () => reject(new Error('Could not read the photo. Please select it again.'));
       reader.readAsDataURL(file);
-    } catch {
-      // Fallback to in-memory blob only
-    }
-
-    target.evidences.push(item);
-    target.updatedAt = timestamp;
-
-    pushTimeline(target, {
-      category: 'CASE_EVENT',
-      eventType: 'EVIDENCE_UPLOADED',
-      title: `Evidence uploaded: ${evidenceType}`,
-      detail: `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${item.note ? `: ${item.note}` : ''}`,
-      actorLabel: `${auth.user.fullName}`,
-      occurredAt: timestamp,
     });
 
-    if (target.status === 'WAITING_FOR_EVIDENCE') {
-      target.status = 'OPEN';
-      target.requestedEvidenceType = null;
-      target.evidenceRequestNote = null;
+    return withDemoLock(() => {
+      const auth = requireAuth(session);
+      const db = loadDb();
+      if (db.generation !== generation) {
+        throw new SolvioApiError(409, {
+          code: 'CASE_INVALID_STATE',
+          message: 'Demo data was reset while the photo was being read. Select the photo again.',
+        });
+      }
+      const target = db.cases.find((c) => c.id === caseId);
+      if (!target) {
+        throw new SolvioApiError(404, {
+          code: 'NOT_FOUND',
+          message: 'Case not found.',
+        });
+      }
+      if (target.status === 'CLOSED') {
+        throw new SolvioApiError(409, { code: 'CASE_INVALID_STATE', message: 'You cannot add evidence to a closed case.' });
+      }
+
+      const evId = 'ev_' + crypto.randomUUID();
+      const timestamp = nowIso();
+      const item: EvidenceItem = {
+        id: evId,
+        caseId,
+        evidenceType,
+        fileName: file.name,
+        mimeType: file.type as EvidenceItem['mimeType'],
+        sizeBytes: file.size,
+        note: note.trim() || null,
+        uploadedByEmail: auth.user.email,
+        uploadedAt: timestamp,
+      };
+
+      target.evidences.push(item);
+      target.updatedAt = timestamp;
+
       pushTimeline(target, {
         category: 'CASE_EVENT',
-        eventType: 'CASE_READY_FOR_REINVESTIGATION',
-        title: 'Case reopened after evidence was received',
-        detail: 'Customer Service can start a new KITO investigation to review the latest evidence.',
-        actorLabel: 'Workspace system',
-        occurredAt: new Date(Date.now() + 10).toISOString(),
+        eventType: 'EVIDENCE_UPLOADED',
+        title: `Evidence uploaded: ${evidenceType}`,
+        detail: `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)${item.note ? `: ${item.note}` : ''}`,
+        actorLabel: `${auth.user.fullName}`,
+        occurredAt: timestamp,
       });
-    }
 
-    saveDb(db);
-    return structuredClone(item);
+      const requiredEvidence = new Set<EvidenceType>();
+      if (target.requestedEvidenceType) {
+        requiredEvidence.add(target.requestedEvidenceType);
+      }
+      if (target.caseType === 'DAMAGED_COMPONENT') {
+        requiredEvidence.add('DAMAGE_PHOTO');
+      }
+      const availableEvidence = new Set(target.evidences.map((ev) => ev.evidenceType));
+      const evidenceGateSatisfied = Array.from(requiredEvidence).every((req) =>
+        availableEvidence.has(req),
+      );
+
+      if (target.status === 'WAITING_FOR_EVIDENCE' && evidenceGateSatisfied) {
+        target.status = 'OPEN';
+        target.requestedEvidenceType = null;
+        target.evidenceRequestNote = null;
+        pushTimeline(target, {
+          category: 'CASE_EVENT',
+          eventType: 'CASE_READY_FOR_REINVESTIGATION',
+          title: 'Case reopened after evidence was received',
+          detail: 'Customer Service can start a new KITO investigation to review the latest evidence.',
+          actorLabel: 'Workspace system',
+          occurredAt: new Date(Date.now() + 10).toISOString(),
+        });
+      }
+
+      const blobKey = EVIDENCE_BLOB_PREFIX + evId;
+      try {
+        localStorage.setItem(blobKey, dataUrl);
+      } catch {
+        throw new Error('Could not save the photo to shared demo storage. Choose a smaller photo or free up browser storage.');
+      }
+      try {
+        saveDb(db);
+      } catch (error) {
+        localStorage.removeItem(blobKey);
+        throw error;
+      }
+      return structuredClone(item);
+    });
   },
 
   async fetchEvidenceBlob(
@@ -510,18 +562,27 @@ export const mockEngine = {
       const seed = SEED_EVIDENCE_SVG_DATA[evidenceId];
       return buildSvgEvidenceBlob(seed.label, seed.sublabel, seed.accent);
     }
-    const inMemory = memoryEvidenceBlobs.get(evidenceId);
-    if (inMemory) return inMemory;
 
-    const stored = sessionStorage.getItem(`${EVIDENCE_BLOB_PREFIX}${evidenceId}`);
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(`${EVIDENCE_BLOB_PREFIX}${evidenceId}`);
+    } catch {
+      stored = null;
+    }
+    if (!stored) {
+      try {
+        stored = sessionStorage.getItem(`${EVIDENCE_BLOB_PREFIX}${evidenceId}`);
+      } catch {
+        stored = null;
+      }
+    }
     const image = stored && await readStoredEvidenceImage(stored, ev.mimeType, ev.sizeBytes);
     if (image) return image;
     throw new SolvioApiError(404, { code: 'NOT_FOUND', message: 'The original photo is unavailable in this demo session.' });
   },
 
-  async startAgentRun(session: AuthSession | null, caseId: string): Promise<AgentRun> {
+  startAgentRun: demoMutation(240, (session: AuthSession | null, caseId: string): AgentRun => {
     const auth = requireAuth(session);
-    await delay(240);
     const db = loadDb();
 
     if (db.simulation.forceNextRunError) {
@@ -584,15 +645,14 @@ export const mockEngine = {
 
     saveDb(db);
     return structuredClone(run);
-  },
+  }),
 
-  async pollAgentRun(
+  pollAgentRun: demoMutation(180, (
     session: AuthSession | null,
     caseId: string,
     runId: string
-  ): Promise<AgentRun> {
+  ): AgentRun => {
     requireAuth(session);
-    await delay(180);
     const db = loadDb();
     const target = db.cases.find((c) => c.id === caseId);
     if (!target) {
@@ -746,15 +806,21 @@ export const mockEngine = {
         return structuredClone(run);
       }
 
+      const isStockInsufficient = comp.warehouseStockTotal < target.affectedQuantity;
+      const isForcedManual = forcedOutcome === 'MANUAL_REVIEW' && !isStockInsufficient;
       const needsManualReview =
         forcedOutcome === 'MANUAL_REVIEW' ||
-        (forcedOutcome === 'AUTO' && comp.warehouseStockTotal < target.affectedQuantity);
+        (forcedOutcome === 'AUTO' && isStockInsufficient);
 
       if (needsManualReview) {
         run.status = 'NEEDS_MANUAL_REVIEW';
-        run.currentStepLabel = 'Insufficient stock across all warehouses';
-        run.failureCode = 'INSUFFICIENT_STOCK';
-        run.failureMessage = `Available stock: ${comp.warehouseStockTotal}. Required quantity: ${target.affectedQuantity}.`;
+        run.currentStepLabel = isForcedManual
+          ? 'Manual review triggered by Demo simulation'
+          : 'Insufficient stock across all warehouses';
+        run.failureCode = isForcedManual ? null : 'INSUFFICIENT_STOCK';
+        run.failureMessage = isForcedManual
+          ? `Escalated for manual review via Demo settings override (stock is available: ${comp.warehouseStockTotal} available, ${target.affectedQuantity} required).`
+          : `Available stock: ${comp.warehouseStockTotal}. Required quantity: ${target.affectedQuantity}.`;
         run.updatedAt = now;
         run.finishedAt = now;
 
@@ -763,33 +829,54 @@ export const mockEngine = {
         target.latestRun = run;
         target.updatedAt = now;
 
-        pushTimeline(target, {
-          category: 'AGENT_EVENT',
-          eventType: 'REPLANNING_STARTED',
-          title: 'Checking alternative warehouses',
-          detail: `Looking for alternative stock for ${comp.code}.`,
-          actorLabel: 'KITO Agent',
-          occurredAt: now,
-          metadata: { runId },
-        });
-        pushTimeline(target, {
-          category: 'AGENT_EVENT',
-          eventType: 'REPLANNING_COMPLETED',
-          title: 'No warehouse has sufficient stock',
-          detail: `Total stock: ${comp.warehouseStockTotal}. Required quantity: ${target.affectedQuantity}.`,
-          actorLabel: 'KITO Agent',
-          occurredAt: now,
-          metadata: { runId },
-        });
-        pushTimeline(target, {
-          category: 'AGENT_EVENT',
-          eventType: 'RUN_STATUS_CHANGED',
-          title: 'Run ended in NEEDS_MANUAL_REVIEW',
-          detail: 'Follow up manually or start a new investigation after restocking.',
-          actorLabel: 'KITO Agent',
-          occurredAt: now,
-          metadata: { runId },
-        });
+        if (isForcedManual) {
+          pushTimeline(target, {
+            category: 'AGENT_EVENT',
+            eventType: 'AGENT_NOTE',
+            title: 'Demo simulation forced manual review',
+            detail: `Demo settings override ("Force NEEDS_MANUAL_REVIEW") escalated ${comp.code} to manual review even though warehouse stock is sufficient (${comp.warehouseStockTotal} available, ${target.affectedQuantity} required).`,
+            actorLabel: 'KITO Agent',
+            occurredAt: now,
+            metadata: { runId },
+          });
+          pushTimeline(target, {
+            category: 'AGENT_EVENT',
+            eventType: 'RUN_STATUS_CHANGED',
+            title: 'Run ended in NEEDS_MANUAL_REVIEW',
+            detail: 'Review manually or reset the Demo simulation override and start a new investigation.',
+            actorLabel: 'KITO Agent',
+            occurredAt: now,
+            metadata: { runId },
+          });
+        } else {
+          pushTimeline(target, {
+            category: 'AGENT_EVENT',
+            eventType: 'REPLANNING_STARTED',
+            title: 'Checking alternative warehouses',
+            detail: `Looking for alternative stock for ${comp.code}.`,
+            actorLabel: 'KITO Agent',
+            occurredAt: now,
+            metadata: { runId },
+          });
+          pushTimeline(target, {
+            category: 'AGENT_EVENT',
+            eventType: 'REPLANNING_COMPLETED',
+            title: 'No warehouse has sufficient stock',
+            detail: `Total stock: ${comp.warehouseStockTotal}. Required quantity: ${target.affectedQuantity}.`,
+            actorLabel: 'KITO Agent',
+            occurredAt: now,
+            metadata: { runId },
+          });
+          pushTimeline(target, {
+            category: 'AGENT_EVENT',
+            eventType: 'RUN_STATUS_CHANGED',
+            title: 'Run ended in NEEDS_MANUAL_REVIEW',
+            detail: 'Follow up manually or start a new investigation after restocking.',
+            actorLabel: 'KITO Agent',
+            occurredAt: now,
+            metadata: { runId },
+          });
+        }
 
         saveDb(db);
         return structuredClone(run);
@@ -894,12 +981,11 @@ export const mockEngine = {
     }
 
     return structuredClone(run);
-  },
+  }),
 
-  async approveProposal(session: AuthSession | null, proposalId: string): Promise<CaseDetail> {
+  approveProposal: demoMutation(260, (session: AuthSession | null, proposalId: string): CaseDetail => {
     const auth = requireAuth(session);
     requireSupervisor(auth);
-    await delay(260);
 
     const db = loadDb();
     const target = db.cases.find((c) => c.proposal?.id === proposalId);
@@ -1038,16 +1124,15 @@ export const mockEngine = {
 
     saveDb(db);
     return structuredClone(target);
-  },
+  }),
 
-  async rejectProposal(
+  rejectProposal: demoMutation(240, (
     session: AuthSession | null,
     proposalId: string,
     reason: string
-  ): Promise<CaseDetail> {
+  ): CaseDetail => {
     const auth = requireAuth(session);
     requireSupervisor(auth);
-    await delay(240);
 
     if (reason.trim().length < 3) {
       throw new SolvioApiError(400, {
@@ -1090,12 +1175,11 @@ export const mockEngine = {
 
     saveDb(db);
     return structuredClone(target);
-  },
+  }),
 
-  async markActionCompleted(session: AuthSession | null, actionId: string): Promise<CaseDetail> {
+  markActionCompleted: demoMutation(240, (session: AuthSession | null, actionId: string): CaseDetail => {
     const auth = requireAuth(session);
     requireSupervisor(auth);
-    await delay(240);
 
     const db = loadDb();
     const target = db.cases.find((c) => c.resolutionAction?.id === actionId);
@@ -1142,12 +1226,11 @@ export const mockEngine = {
 
     saveDb(db);
     return structuredClone(target);
-  },
+  }),
 
-  async closeCase(session: AuthSession | null, caseId: string): Promise<CaseDetail> {
+  closeCase: demoMutation(200, (session: AuthSession | null, caseId: string): CaseDetail => {
     const auth = requireAuth(session);
     requireSupervisor(auth);
-    await delay(200);
 
     const db = loadDb();
     const target = db.cases.find((c) => c.id === caseId);
@@ -1180,5 +1263,5 @@ export const mockEngine = {
 
     saveDb(db);
     return structuredClone(target);
-  },
+  }),
 };

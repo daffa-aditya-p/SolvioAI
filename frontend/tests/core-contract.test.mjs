@@ -30,6 +30,14 @@ test('login return path stays inside case workspace routes', () => {
   for (const path of [null, 'https://evil.test', '//evil.test', '/cases/../../evil', '/cases?next=evil', '/login', '/']) {
     assert.equal(safeReturnTo(path), '/cases');
   }
+  assert.equal(safeReturnTo('/cases/case_0102', 'live'), '/cases');
+  assert.equal(safeReturnTo('/cases/case_0102', 'mock'), '/cases/case_0102');
+  assert.equal(
+    safeReturnTo('/cases/00000000-0000-4000-8000-000000000002', 'live'),
+    '/cases/00000000-0000-4000-8000-000000000002',
+  );
+  assert.equal(safeReturnTo('/cases/00000000-0000-4000-8000-000000000002', 'mock'), '/cases');
+  assert.equal(safeReturnTo('/cases/new', 'live'), '/cases/new');
 });
 const orderId = '00000000-0000-4000-8000-000000000001';
 const caseId = '00000000-0000-4000-8000-000000000002';
@@ -185,6 +193,7 @@ test('demo preview checks case ownership and does not fabricate missing uploads'
     }
   });
   const demo = { ...session, user, expiresAt: '2099-01-01T00:00:00Z' };
+  await mockEngine.resetDemoData();
   const seedCase = await mockEngine.getCaseDetail(demo, 'case_0102');
   const seedId = seedCase.evidences[0].id;
   assert.equal((await mockEngine.fetchEvidenceBlob(demo, seedCase.id, seedId)).type, 'image/svg+xml');
@@ -286,4 +295,188 @@ test('live Core workspace methods hit public OpenAPI endpoints and adapt without
   assert.equal(workspace.resolutionAction?.replacementRequest?.componentName, 'Hinge');
   assert.equal(workspace.resolutionAction?.replacementRequest?.warehouseName, 'WH-JKT-01');
   assert.equal(seen.length, 8);
+});
+
+test('createCase forwards Idempotency-Key header only when provided', async () => {
+  const seenKeys = [];
+  const body = {
+    orderId,
+    orderItemId: '00000000-0000-4000-8000-000000000003',
+    caseType: 'MISSING_COMPONENT',
+    affectedQuantity: 1,
+    description: 'Missing screw kit',
+    componentId: null,
+  };
+  const detail = {
+    id: caseId,
+    caseNumber: 'CASE-IDEM-1',
+    caseType: body.caseType,
+    status: 'OPEN',
+    description: body.description,
+    affectedQuantity: body.affectedQuantity,
+    order: { id: body.orderId, orderNumber: 'ORD-1', purchasedAt: '2026-12-15T00:00:00Z', customerName: 'Fixture', itemCount: 1 },
+    orderItem: { id: body.orderItemId },
+    requestedEvidenceType: null,
+    evidences: [],
+    createdAt: '2026-12-15T00:00:00Z',
+  };
+  const api = createCoreApi(baseUrl, async (request) => {
+    seenKeys.push(request.headers.get('Idempotency-Key'));
+    return json(detail, 201);
+  });
+
+  await api.createCase(session, body);
+  await api.createCase(session, body, { idempotencyKey: 'idem-key-123' });
+  assert.deepEqual(seenKeys, [null, 'idem-key-123']);
+});
+
+test('interrupted Live submissions survive edits and reloads until acknowledged', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const entries = new Map();
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: (key) => entries.delete(key),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else delete globalThis.sessionStorage;
+  });
+  const { submitLiveCase } = await vite.ssrLoadModule('/src/api/caseSubmission.ts');
+  const draft = {
+    orderId,
+    orderItemId: 'item-1',
+    caseType: 'MISSING_COMPONENT',
+    componentId: null,
+    affectedQuantity: 1,
+    description: 'Missing handle',
+  };
+  let interruptedKey;
+  await assert.rejects(submitLiveCase(user.id, draft, async (key) => {
+    interruptedKey = key;
+    assert.ok([...entries.values()].includes(key));
+    throw new TypeError('Failed to fetch');
+  }), /Failed to fetch/);
+  assert.ok(!JSON.stringify([...entries]).includes(draft.description));
+  const reloaded = await vite.ssrLoadModule('/src/api/caseSubmission.ts?after-reload');
+  const echo = async (key) => key;
+  assert.notEqual(await reloaded.submitLiveCase('other-user', draft, echo), interruptedKey);
+  assert.notEqual(await reloaded.submitLiveCase(user.id, { ...draft, affectedQuantity: 2 }, echo), interruptedKey);
+  assert.equal(await reloaded.submitLiveCase(user.id, { ...draft, description: ' Missing handle ' }, echo), interruptedKey);
+  assert.equal(entries.size, 0);
+  assert.notEqual(await reloaded.submitLiveCase(user.id, draft, echo), interruptedKey);
+});
+
+test('demo uploadEvidence enforces required evidence gate and persists blobs in localStorage for cross-tab reads', async (t) => {
+  const makeStorage = () => {
+    const entries = new Map();
+    return {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: (key) => entries.delete(key),
+      key: (i) => Array.from(entries.keys())[i] ?? null,
+      get length() { return entries.size; },
+    };
+  };
+  const local = makeStorage();
+  const sessionA = makeStorage();
+  let pauseRead;
+  const original = ['localStorage', 'sessionStorage', 'FileReader'].map((key) => [
+    key,
+    Object.getOwnPropertyDescriptor(globalThis, key),
+  ]);
+  Object.defineProperty(globalThis, 'localStorage', { value: local, configurable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: sessionA, configurable: true });
+  Object.defineProperty(globalThis, 'FileReader', {
+    configurable: true,
+    value: class FakeFileReader {
+      onload = null;
+      onerror = null;
+      result = null;
+      readAsDataURL(blob) {
+        if (pauseRead) {
+          const pause = pauseRead;
+          pauseRead = undefined;
+          pause(() => this.readAsDataURL(blob));
+          return;
+        }
+        blob.arrayBuffer().then((buf) => {
+          this.result = `data:${blob.type};base64,${Buffer.from(buf).toString('base64')}`;
+          this.onload?.();
+        }, () => this.onerror?.());
+      }
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+
+  const demo = { ...session, user, expiresAt: '2099-01-01T00:00:00Z' };
+  const labelFile = new File([png], 'label.png', { type: 'image/png' });
+  const uploadedLabel = await mockEngine.uploadEvidence(demo, 'case_0103', labelFile, 'ORDER_LABEL', 'box label');
+  const afterWrongType = await mockEngine.getCaseDetail(demo, 'case_0103');
+  assert.equal(afterWrongType.status, 'WAITING_FOR_EVIDENCE');
+  assert.equal(afterWrongType.requestedEvidenceType, 'DAMAGE_PHOTO');
+
+  // A second tab has its own sessionStorage and shares localStorage.
+  const sessionB = makeStorage();
+  Object.defineProperty(globalThis, 'sessionStorage', { value: sessionB, configurable: true });
+  const fetched = await mockEngine.fetchEvidenceBlob(demo, 'case_0103', uploadedLabel.id);
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), png);
+  assert.equal(local.getItem(`solvio_mock_ev_blob_${uploadedLabel.id}`) !== null, true);
+
+  // Reload the module to simulate a new page.
+  const freshEngine = (await vite.ssrLoadModule('/src/api/mockEngine.ts?fresh=1')).mockEngine;
+  const fetchedCrossTab = await freshEngine.fetchEvidenceBlob(demo, 'case_0103', uploadedLabel.id);
+  assert.deepEqual(Buffer.from(await fetchedCrossTab.arrayBuffer()), png);
+
+  // Uploading the required DAMAGE_PHOTO reopens the case to OPEN
+  const damageFile = new File([png], 'damage.png', { type: 'image/png' });
+  await mockEngine.uploadEvidence(demo, 'case_0103', damageFile, 'DAMAGE_PHOTO', 'crack');
+  const afterRequiredType = await mockEngine.getCaseDetail(demo, 'case_0103');
+  assert.equal(afterRequiredType.status, 'OPEN');
+  assert.equal(afterRequiredType.requestedEvidenceType, null);
+
+  await t.test('a slow read cannot overwrite another tab’s completed upload', async () => {
+    await mockEngine.resetDemoData();
+    const reading = new Promise((resolve) => { pauseRead = resolve; });
+    const pending = mockEngine.uploadEvidence(demo, 'case_0103', labelFile, 'ORDER_LABEL', '');
+    const resume = await reading;
+    const damage = await freshEngine.uploadEvidence(demo, 'case_0103', damageFile, 'DAMAGE_PHOTO', '');
+    resume();
+    const label = await pending;
+    const result = await freshEngine.getCaseDetail(demo, 'case_0103');
+    assert.equal(result.status, 'OPEN');
+    assert.ok(result.evidences.some((item) => item.id === damage.id));
+    assert.ok(result.evidences.some((item) => item.id === label.id));
+    assert.equal(result.timeline.filter((e) => e.eventType === 'CASE_READY_FOR_REINVESTIGATION').length, 1);
+  });
+
+  await t.test('reset invalidates an unfinished read and removes old images', async () => {
+    const reading = new Promise((resolve) => { pauseRead = resolve; });
+    const pending = mockEngine.uploadEvidence(demo, 'case_0103', damageFile, 'DAMAGE_PHOTO', '');
+    const resume = await reading;
+    await freshEngine.resetDemoData();
+    resume();
+    await assert.rejects(pending, { status: 409, code: 'CASE_INVALID_STATE' });
+    assert.equal(local.length, 1);
+    assert.equal((await mockEngine.getCaseDetail(demo, 'case_0103')).status, 'WAITING_FOR_EVIDENCE');
+  });
+
+  await t.test('failed metadata storage removes orphaned photo and keeps the request open', async () => {
+    const setItem = local.setItem;
+    local.setItem = (key, value) => {
+      if (key === 'solvio_mock_db_v1') throw new Error('Quota exceeded');
+      setItem(key, value);
+    };
+    await assert.rejects(mockEngine.uploadEvidence(demo, 'case_0103', damageFile, 'DAMAGE_PHOTO', ''), /storage/i);
+    assert.equal(local.length, 1);
+    assert.equal((await mockEngine.getCaseDetail(demo, 'case_0103')).status, 'WAITING_FOR_EVIDENCE');
+  });
 });

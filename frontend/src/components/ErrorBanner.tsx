@@ -27,6 +27,13 @@ export function ErrorBanner({ error, onRetryOrRefresh, onDismiss }: ErrorBannerP
               </code>
             </div>
             <p className="text-red-900">{guidance.serverMessage || guidance.description}</p>
+            {guidance.details && guidance.details.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-4 text-xs text-red-900">
+                {guidance.details.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            )}
             {guidance.serverMessage && guidance.serverMessage !== guidance.description && (
               <p className="text-xs text-red-800">{guidance.description}</p>
             )}

@@ -69,6 +69,9 @@ export function ProposalReviewCard({
     } catch (err) {
       if (!handleAuthError(err)) {
         setActionError(err);
+        setRejectOpen(false);
+        // Refresh case immediately so 409 CASE_INVALID_STATE / PROPOSAL_STALE reflects latest status
+        await onUpdated();
       }
     } finally {
       setSubmitting(false);
@@ -246,24 +249,24 @@ export function ProposalReviewCard({
               </p>
             </div>
             {!rejectOpen ? (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 2xl:grid-cols-2">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => void handleApprove()}
-                  className="work-approve text-sm disabled:opacity-55"
+                  className="work-approve w-full whitespace-nowrap text-sm"
                 >
-                  <Check className="h-4 w-4" aria-hidden="true" />
-                  {submitting ? 'Processing…' : 'Approve and proceed'}
+                  <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{submitting ? 'Processing…' : 'Approve and proceed'}</span>
                 </button>
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={() => setRejectOpen(true)}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-[.7rem] border border-red-300 bg-surface px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50 disabled:opacity-55"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-[.7rem] border border-red-300 bg-surface px-4 py-2 text-sm font-semibold text-red-800 hover:bg-red-50 disabled:opacity-55"
                 >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                  Reject proposal
+                  <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Reject proposal</span>
                 </button>
               </div>
             ) : (

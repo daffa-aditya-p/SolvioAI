@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { ThrottlerException } from '@nestjs/throttler';
 import { randomUUID } from 'node:crypto';
 import { AppException } from '../errors/app.exception.js';
 import { ErrorCode } from '../errors/error-codes.js';
@@ -31,10 +30,6 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       code = exception.code;
       message = exception.message;
       details = exception.details;
-    } else if (exception instanceof ThrottlerException) {
-      status = HttpStatus.TOO_MANY_REQUESTS;
-      code = ErrorCode.RATE_LIMITED;
-      message = 'Too many requests';
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const response = exception.getResponse() as Record<string, any>;
