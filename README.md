@@ -1,4 +1,4 @@
-# Solvio.AI Monorepo
+# Solvio.AI
 
 Single repository uniting all three Solvio.AI services (after-sales furniture component resolution with **KITO** AI Agent):
 
